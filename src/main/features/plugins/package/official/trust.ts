@@ -132,16 +132,7 @@ export async function verifyOfficialRelease(input: {
 }) {
   const { key, request, bytes } = input
   const current = await verifyCatalog(input.catalog, key, input.previous)
-  const release = current.releases.find((r) => r.pluginId === request.pluginId && r.version === request.version)
-  if (
-    !release ||
-    release.channel !== request.channel ||
-    (release.platform !== 'universal' && release.platform !== request.platform) ||
-    revoked(current, release) ||
-    semver.lt(release.version, current.minimumSafeVersions[release.pluginId])
-  ) {
-    throw new Error('Release unavailable')
-  }
+  const release = selectRelease(current, request)
   if (bytes.byteLength !== release.length) throw new Error('Release length mismatch')
   const archive = inspectOfficialArchive(bytes, { sha256: release.sha256, target: request })
   const { manifest } = archive
@@ -153,5 +144,19 @@ export async function verifyOfficialRelease(input: {
   ) {
     throw new Error('Release metadata mismatch')
   }
-  return archive
+  return { ...archive, release }
+}
+
+export function selectRelease(current: Catalog, request: ReleaseRequest) {
+  const release = current.releases.find((r) => r.pluginId === request.pluginId && r.version === request.version)
+  if (
+    !release ||
+    release.channel !== request.channel ||
+    (release.platform !== 'universal' && release.platform !== request.platform) ||
+    revoked(current, release) ||
+    semver.lt(release.version, current.minimumSafeVersions[release.pluginId])
+  ) {
+    throw new Error('Release unavailable')
+  }
+  return release
 }
