@@ -30,6 +30,14 @@ verify_schemas() {
   done
 }
 
+# The live GitHub example can change between plugin versions without changing the published contracts.
+require_schemas() {
+  local refs
+  refs=$(git ls-remote --refs "$remote" "refs/tags/$schema_tag" "refs/heads/$schema_tag" | cut -f2)
+  [[ $refs == "refs/tags/$schema_tag" ]] || { echo "Missing or ambiguous schema tag: $schema_tag" >&2; exit 1; }
+  verify_schemas "${schema_files[@]}"
+}
+
 # Use a fresh index. Never check out files from the distribution repository in a credentialed job.
 publish_schemas() {
   local snapshot="$work/schema-snapshot" tag="refs/tags/$schema_tag" refs tree commit file seed
@@ -153,6 +161,7 @@ case "$1" in
   schemas) publish_schemas ;;
   npm) [[ $# == 2 ]] || exit 1; publish_npm "$2" ;;
   verify-npm) [[ $# == 2 ]] || exit 1; verify_npm "$2" ;;
+  verify-schemas) require_schemas ;;
   prepare) prepare_catalog ;;
   sign) sign_catalog ;;
   push) push_catalog ;;
