@@ -12,6 +12,7 @@ import type { Catalog } from '../../src/main/features/plugins/package/official/c
 import {
   assetUrl,
   catalogHeader,
+  pinnedCatalogKey,
   verifyCatalog,
   verifyOfficialRelease
 } from '../../src/main/features/plugins/package/official/trust'
@@ -20,14 +21,14 @@ const other = generateKeyPairSync('ed25519')
 const catalog = generateKeyPairSync('ed25519')
 const key = catalog.publicKey
 const sha = '7'.repeat(40)
-function cli(key: KeyObject | undefined, ...args: string[]) {
+function run(publicKey: KeyObject, key: KeyObject | undefined, ...args: string[]) {
   return JSON.parse(
     execFileSync(process.execPath, ['--import', 'tsx', 'scripts/official-plugins/release.ts', ...args], {
       encoding: 'utf8',
       stdio: 'pipe',
       env: {
         ...process.env,
-        PLUGIN_CATALOG_PUBLIC_KEY: catalog.publicKey.export({ format: 'pem', type: 'spki' }).toString(),
+        PLUGIN_CATALOG_PUBLIC_KEY: publicKey.export({ format: 'pem', type: 'spki' }).toString(),
         PLUGIN_SIGNING_KEY: key?.export({ format: 'pem', type: 'pkcs8' }).toString()
       }
     })
@@ -39,6 +40,13 @@ async function checkpoint(path: string, value: Catalog) {
     .sign(catalog.privateKey)
   writeFileSync(path, JSON.stringify(signed))
 }
+
+const cli = run.bind(null, catalog.publicKey)
+
+it('requires the protected variable to match the host catalog pin', () => {
+  expect(run(pinnedCatalogKey(), undefined, 'verify-pin')).toEqual({ verified: true })
+  expect(() => run(catalog.publicKey, undefined, 'verify-pin')).toThrow('Unexpected catalog')
+}, 30000)
 
 function fixture(source = 'throw new Error("never import"); export default {}') {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-release-'))

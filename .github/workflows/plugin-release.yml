@@ -71,6 +71,8 @@ jobs:
         with:
           name: unsigned-plugin
           path: ${{ runner.temp }}/package
+      - name: Check the catalog key against the host pin
+        run: node --import tsx scripts/official-plugins/release.ts verify-pin
       - name: Publish the verified archive through npm trusted publishing
         run: bash scripts/official-plugins/publish.sh npm "$RUNNER_TEMP/package/"*.cherry
       - uses: actions/upload-artifact@v7
@@ -100,6 +102,8 @@ jobs:
       - uses: ./.github/actions/setup-validation
         with:
           build-workspace: "false"
+      - name: Check the catalog key against the host pin
+        run: node --import tsx scripts/official-plugins/release.ts verify-pin
       - name: Read the current public catalog at a fixed commit
         run: bash scripts/official-plugins/publish.sh prepare
       - uses: actions/download-artifact@v8
