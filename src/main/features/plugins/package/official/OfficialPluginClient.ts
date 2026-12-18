@@ -51,6 +51,7 @@ async function readCheckpoint() {
 }
 
 async function download(
+  request: typeof fetch,
   url: string,
   limit: number,
   signal: AbortSignal,
@@ -59,7 +60,7 @@ async function download(
   let retried = false
   for (;;) {
     signal.throwIfAborted()
-    const response = await fetch(url, {
+    const response = await request(url, {
       redirect: 'manual',
       credentials: 'omit',
       signal,
@@ -109,7 +110,8 @@ export class OfficialPluginClient {
   private refreshing?: Promise<Release[]>
   constructor(
     private readonly host: OfficialHost,
-    private readonly key: KeyObject = pinnedCatalogKey()
+    private readonly key: KeyObject = pinnedCatalogKey(),
+    private readonly request: typeof fetch = fetch
   ) {}
 
   close() {
@@ -126,7 +128,7 @@ export class OfficialPluginClient {
   private async refreshOnce() {
     const previous = await readCheckpoint()
     const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(30000)])
-    const result = await download(catalogUrl, maxCatalogBytes, signal, { etag: previous?.etag })
+    const result = await download(this.request, catalogUrl, maxCatalogBytes, signal, { etag: previous?.etag })
     return this.policy.runExclusive(async () => {
       const raw = result?.raw ?? previous?.raw
       if (!raw) throw new Error('Missing catalog')
@@ -163,7 +165,9 @@ export class OfficialPluginClient {
         !semver.satisfies(request.cherry, release.engines.cherry)
       )
         throw new Error('Incompatible release')
-      const pkg = await download(release.assetUrl, release.tarballLength, signal, { progress: options.progress })
+      const pkg = await download(this.request, release.assetUrl, release.tarballLength, signal, {
+        progress: options.progress
+      })
       if (!pkg) throw new Error('Missing npm package')
       const bytes = unpackNpm(pkg.raw, release)
       return this.withVerified(pluginId, version, { bytes }, (verified) => {
