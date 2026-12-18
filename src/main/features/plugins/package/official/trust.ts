@@ -21,16 +21,12 @@ type Archive = ReturnType<typeof inspectOfficialArchive>
 
 // Changing this pin requires a reviewed host release.
 export function pinnedCatalogKey() {
-  return createPublicKey({
-    key: Buffer.from('MCowBQYDK2VwAyEAVgLKZ55ZNxeQJaPazl/LMjiWDdGqFjRuUdkBqzEbwV0=', 'base64'),
-    format: 'der',
-    type: 'spki'
-  })
+  return createPublicKey({ key: Buffer.from('MCowBQYDK2VwAyEAVgLKZ55ZNxeQJaPazl/LMjiWDdGqFjRuUdkBqzEbwV0=', 'base64'), format: 'der', type: 'spki' })
 }
 
 type Target = Pick<Release, 'pluginId' | 'version'>
 
-export function npmPackage({ pluginId }: Pick<Release, 'pluginId'>) {
+export function npmPackage({pluginId}: Pick<Release, 'pluginId'>) {
   return `@cherrystudio/official-${pluginId.slice('cherry.'.length)}`
 }
 
@@ -49,8 +45,7 @@ export function capabilityDigest({ manifest: { extension } }: Archive) {
 }
 
 async function authenticate(signed: z.infer<typeof envelope>, key: KeyObject) {
-  if (key.type !== 'public' || key.asymmetricKeyType !== 'ed25519')
-    throw new Error('Expected a pinned public Ed25519 key')
+  if (key.type !== 'public' || key.asymmetricKeyType !== 'ed25519') throw new Error('Expected a pinned public Ed25519 key')
   const expected = catalogHeader
   if (signed.protected !== Buffer.from(JSON.stringify(expected)).toString('base64url'))
     throw new Error('Unexpected signature header')
@@ -116,10 +111,14 @@ function checkProgress(current: Catalog, previous: Catalog) {
   }
 }
 
+export function isCatalogExpired(catalog: Catalog) {
+  return catalog.expiresAt <= Date.now() / 1000
+}
+
 export async function verifyCatalog(raw: Uint8Array, key: KeyObject, previous?: Uint8Array) {
   const current = await readCatalogCheckpoint(raw, key)
   if (previous) checkProgress(current, await readCatalogCheckpoint(previous, key))
-  if (current.expiresAt <= Date.now() / 1000) throw new Error('Expired catalog')
+  if (isCatalogExpired(current)) throw new Error('Expired catalog')
   return current
 }
 
@@ -130,16 +129,24 @@ export interface ReleaseRequest extends PluginTarget {
   platform: Exclude<Release['platform'], 'universal'>
 }
 
-/** Verify a candidate before preview. Only host configuration supplies the key and prior checkpoint. */
-export async function verifyOfficialRelease(input: {
-  key: KeyObject
-  catalog: Uint8Array
-  previous?: Uint8Array
-  request: ReleaseRequest
-  bytes: Uint8Array
-}) {
+export type ReleaseUse = 'admission' | 'resume'
+
+/** Only the committed, enabled installation may resume from its authenticated local checkpoint. */
+export async function verifyOfficialRelease(
+  input: {
+    key: KeyObject
+    catalog: Uint8Array
+    previous?: Uint8Array
+    request: ReleaseRequest
+    bytes: Uint8Array
+    },
+  use: ReleaseUse = 'admission'
+) {
   const { key, request, bytes } = input
-  const current = await verifyCatalog(input.catalog, key, input.previous)
+  const current =
+    use === 'resume' && !input.previous
+      ? await readCatalogCheckpoint(input.catalog, key)
+      : await verifyCatalog(input.catalog, key, input.previous)
   const release = selectRelease(current, request)
   if (bytes.byteLength !== release.length) throw new Error('Release length mismatch')
   const archive = inspectOfficialArchive(bytes, { sha256: release.sha256, target: request })
