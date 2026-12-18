@@ -33,7 +33,11 @@ export interface PreparedOfficialPlugin {
   /** Revoke calls before awaiting the drain. Disposal must be retryable. */
   dispose(): Promise<void>
 }
-export type PrepareOfficialPlugin = (pkg: VerifiedPackage, signal: AbortSignal) => Promise<PreparedOfficialPlugin>
+export type PrepareOfficialPlugin = (
+  pkg: VerifiedPackage,
+  signal: AbortSignal,
+  generation: number
+) => Promise<PreparedOfficialPlugin>
 
 export async function readPending(row: PluginInstallationRow) {
   await packagePath(row.id, row.digest)
@@ -145,11 +149,15 @@ export class OfficialActivation {
     let committed: PluginInstallationRow | undefined
     try {
       const verified = await this.inspect(row, change, (pkg) => pkg)
+      const generation = (this.generations.get(id) ?? 0) + 1
+      this.generations.set(id, generation)
       enteredTrial = !!change
-      prepared = await this.prepare(verified, this.stopSignal.signal)
+      prepared = await this.prepare(verified, this.stopSignal.signal, generation)
+      this.stopSignal.signal.throwIfAborted()
       // Health checks may overlap revocation or local tampering. Re-read before publishing.
       committed = await this.inspect(row, change, (pkg) =>
         application.get('DbService').withWriteTx((tx) => {
+          this.stopSignal.signal.throwIfAborted()
           const base = pluginInstallationService.getByIdTx(tx, id)
           if (
             !base ||
@@ -169,7 +177,6 @@ export class OfficialActivation {
           })
         })
       )
-      this.generations.set(id, (this.generations.get(id) ?? 0) + 1)
       this.live.set(id, prepared)
       prepared.publish()
       this.faulted.delete(id)
