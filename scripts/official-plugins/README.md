@@ -27,6 +27,8 @@ The schema workflow uses only the distribution credential. Use PEM keys for the 
 
 Run [Publish official GitHub plugin](../../.github/workflows/plugin-release.yml) on the approved `main` revision with `append`. Set its separate `bootstrap` flag only for the first signed catalog. The build checks the three public schema contracts before signing. A newer plugin version can reuse the same contracts without republishing the examples.
 
+Protect the distribution repository’s `catalog` branch from deletion and force pushes. Allow only the publisher to update it. Each signed sequence advances with one change to `catalog.json`. If the sequence differs from the number of revisions, stop and investigate the branch history. A revert can restore an older signed file that omits revocations.
+
 CI derives the exact distribution name and version from the manifest. For example, `cherry.github` version `1.0.0` becomes `@cherrystudio/official-github@1.0.0`. The workspace package still owns build-time exports. CI runs `npm pack` with scripts disabled in a clean directory containing only generated metadata and `package.cherry`. It publishes with provenance and checks an anonymous download byte for byte. On retry, an existing version must match exactly. Use a new version for changed bytes. A concurrent catalog update requires a fresh read of the current branch.
 
 The signed catalog binds npm SHA-512 integrity and the archive SHA-256 to the approved source commit. The host downloads the exact tarball, verifies it in memory, and stages only the verified archive. It never resolves dist-tags, installs dependencies or executes npm lifecycle scripts.
