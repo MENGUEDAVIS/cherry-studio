@@ -11,7 +11,6 @@ import { VCS_CLONE_PROGRESS_EVENT, type VcsCloneProgressPayload } from '../../ev
 import englishCatalog from '../../locales/en-us.json'
 import { GitCloneWorkspaceSource } from '../GitCloneWorkspaceSource'
 
-const mockTranslate = vi.fn((key: string) => key)
 const mockGetReposRoot = vi.fn()
 const mockPreflightClone = vi.fn()
 const mockClone = vi.fn()
