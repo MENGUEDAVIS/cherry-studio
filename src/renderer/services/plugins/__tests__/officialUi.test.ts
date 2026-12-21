@@ -121,3 +121,27 @@ it('fails the trial when the SDK identity or module version is wrong', async () 
   expect(request).toHaveBeenCalledWith('plugin.official.ui.ack', { pluginId: id, lease: 'wrong', ok: false })
   expect(registry.isRegistered(id)).toBe(false)
 })
+
+it('reserves contribution ids across trials without exposing either pending registration', async () => {
+  const registry = new UiPluginRegistry()
+  const other = 'cherry.inbox'
+  const request = vi
+    .spyOn(ipcApi, 'request')
+    .mockResolvedValueOnce({ ...payload, lease: 'first' })
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce({ ...payload, lease: 'second', entry: { ...entry, body: entry.body.replace(id, other) } })
+    .mockResolvedValueOnce(true)
+  try {
+    await registry.sync(trial)
+    expect(request).toHaveBeenCalledWith('plugin.official.ui.ack', { pluginId: id, lease: 'first', ok: true })
+    await registry.sync({ ...trial, id: other, officialUi: { ...trial.officialUi, pluginId: other } })
+    expect(request).toHaveBeenLastCalledWith('plugin.official.ui.ack', { pluginId: other, lease: 'second', ok: false })
+    expect(registry.getExtensions(appLaunchpadPageSlot)).toEqual([])
+    await registry.sync(active)
+    expect(registry.getExtensions(appLaunchpadPageSlot)).toMatchObject([
+      { pluginId: id, contribution: { id: 'inbox' } }
+    ])
+  } finally {
+    registry.releaseInstallations()
+  }
+})

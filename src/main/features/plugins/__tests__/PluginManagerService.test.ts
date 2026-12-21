@@ -236,10 +236,12 @@ describe('PluginManagerService (SQLite integration)', () => {
     return { ...fixture, preview, confirm }
   }
 
-  it('requires a private main window trial before commit and retires the resource in every window', async () => {
+  it.each([true, false])('gates each window and Host API on the UI trial (server %s)', async (withServer) => {
     const fixture = await officialFixture({
-      server: `import {defineServerPlugin} from '@cherrystudio/plugin-sdk/server'
-        export default defineServerPlugin({id:'cherry.github', version:'1.0.0'})`,
+      server: withServer
+        ? `import {defineServerPlugin} from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({id:'cherry.github', version:'1.0.0'})`
+        : undefined,
       ui: `import {defineUiPlugin} from '@cherrystudio/plugin-sdk/ui'
         export default defineUiPlugin({id:'cherry.github',version:'1.0.0',setup(){}})`
     })
@@ -280,6 +282,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     await second.enabling
     const active = ref()!
     expect(active.trial).toBe(false)
+    expect(registry.resolveTrustedPluginCaller(id, active.generation).ok).toBe(true)
     expect(await read(first.trial, window('main'))).toBeNull()
     expect(await read({ ...active, digest: '0'.repeat(64) }, window('main'))).toBeNull()
     expect(await read(active, window('print'))).toBeNull()
@@ -289,6 +292,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       entry: { body: expect.stringContaining('defineUiPlugin') }
     })
     await manager.setEnabled(id, false)
+    expect(registry.resolveTrustedPluginCaller(id, active.generation).ok).toBe(false)
     expect(await read(active, window('main'))).toBeNull()
     expect(await read(active, window('subWindow'))).toBeNull()
   })

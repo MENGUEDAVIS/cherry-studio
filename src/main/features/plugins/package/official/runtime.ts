@@ -96,16 +96,15 @@ export class OfficialWindows {
     const digest = createHash('sha256').update(pkg.bytes).digest('hex')
     if (digest !== pkg.release.sha256) throw new Error('Package changed')
     const { server: backend, ui: entry, css } = linkOfficialEntries(pkg.archive.manifest, unzipSync(pkg.bytes))
-    let registration
-    if (backend) {
-      const mod = instantiatePluginModule(backend, modules) as server.ServerPluginModule
-      if (!server.isDefinedServerPlugin(mod) || mod.id !== pluginId || mod.version !== version)
-        throw new Error('Unexpected server identity')
-      registration = await application.get('PluginRegistryService').preparePlugin(bind(mod), generation, signal)
-    }
-    const staged = registration
-    if (!entry && staged) return staged
-    if (!entry) throw new Error('No native entry')
+    if (!backend && !entry) throw new Error('No native entry')
+    // UI-only packages also need a generation and a lifetime for trusted Host API calls.
+    const mod = backend
+      ? (instantiatePluginModule(backend, modules) as server.ServerPluginModule)
+      : server.defineServerPlugin({ id: pluginId, version })
+    if (!server.isDefinedServerPlugin(mod) || mod.id !== pluginId || mod.version !== version)
+      throw new Error('Unexpected server identity')
+    const staged = await application.get('PluginRegistryService').preparePlugin(bind(mod), generation, signal)
+    if (!entry) return staged
     const item: Registration = {
       ref: { pluginId, version, digest, generation, trial: true },
       entry,
@@ -115,7 +114,7 @@ export class OfficialWindows {
     const dispose = async () => {
       const current = this.registrations.get(pluginId) === item
       if (current) this.registrations.delete(pluginId)
-      const drain = staged?.dispose()
+      const drain = staged.dispose()
       try {
         if (current && !signal.aborted) this.changed(pluginId)
       } finally {
@@ -144,7 +143,7 @@ export class OfficialWindows {
       }
       return {
         publish: () => {
-          staged?.publish()
+          staged.publish()
           item.ref = { ...item.ref, trial: false }
         },
         dispose

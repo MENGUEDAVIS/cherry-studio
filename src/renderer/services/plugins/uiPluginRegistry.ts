@@ -76,6 +76,10 @@ export class UiPluginRegistry {
   getApi(id: string) {
     return this.modules.get(id)?.active?.api
   }
+  getRpcGeneration(id: string) {
+    const record = this.modules.get(id)
+    return record?.official ? record.active?.generation : undefined
+  }
   getSettingsPage(id: string) {
     return this.snapshot.settings.get(id)
   }
@@ -116,11 +120,16 @@ export class UiPluginRegistry {
     })
   }
 
+  private validateTrials(modules = this.modules) {
+    if (this.trials.size) projectUi(new Map([...modules, ...this.trials]), this.snapshot.summary.version + 1)
+  }
+
   private publish(id: string, next?: UiRegistration) {
     const previous = this.modules.get(id)
     const candidate = new Map(this.modules)
     if (next) candidate.set(id, next)
     else candidate.delete(id)
+    if (next) this.validateTrials(candidate)
     const snapshot = projectUi(candidate, this.snapshot.summary.version + 1)
     const hadLocale = this.snapshot.locales.has(id)
     const updateCommands = this.snapshot.commandOwners.has(id) || snapshot.commandOwners.has(id)
@@ -141,6 +150,7 @@ export class UiPluginRegistry {
       () => ++this.sequence,
       () => {
         if (this.modules.get(module.id) === record) this.publish(module.id, record)
+        else if (this.trials.get(module.id) === record) this.validateTrials()
       },
       generation,
       this.windowOverrides,
@@ -218,8 +228,9 @@ export class UiPluginRegistry {
         portal.dataset.cherryPlugin = id
         record = this.prepare(module, generation, { portal, css, digest })
         this.trials.set(id, record)
-        projectUi(new Map(this.modules).set(id, record), this.snapshot.summary.version + 1)
+        this.validateTrials()
       } catch (error) {
+        this.discardTrial(id)
         if (lease) await ipcApi.request('plugin.official.ui.ack', { pluginId: id, lease, ok: false })
         throw error
       }

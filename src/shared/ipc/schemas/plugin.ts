@@ -177,6 +177,7 @@ export const pluginRequestSchemas = {
     input: z
       .object({
         pluginId: z.string().min(1).max(128),
+        generation: z.int().positive().optional(),
         path: z.array(z.string().min(1).max(128)).min(1).max(16),
         input: z.unknown(),
         callId: z.string().min(1).max(128).optional()
