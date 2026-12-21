@@ -1,6 +1,6 @@
 import { parse, tokTypes } from 'acorn'
 
-import type { LinkedPluginModule } from '../../../../../shared/utils/officialPluginModule'
+import { compilePluginFactory, type LinkedPluginModule } from '../../../../../shared/utils/officialPluginModule'
 
 const shared = ['@cherrystudio/plugin-sdk', '@cherrystudio/plugin-sdk/api']
 const hostImports = {
@@ -75,5 +75,7 @@ export function linkPluginEntry(source: string, allowed: ReadonlySet<string>): L
   }
   if (imports.size) throw new Error('Unexpected dynamic import or import.meta')
   if (!result) throw new Error('Missing default plugin export')
-  return { bindings, body: body + source.slice(cursor) + '\nreturn (' + result + ')\n' }
+  const entry = { bindings, body: body + source.slice(cursor) + '\nreturn (' + result + ')\n' }
+  compilePluginFactory(entry)
+  return entry
 }

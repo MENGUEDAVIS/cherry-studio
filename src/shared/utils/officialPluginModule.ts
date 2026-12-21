@@ -14,6 +14,10 @@ export function instantiatePluginModule(entry: LinkedPluginModule, modules: Read
     if (!host || (name !== null && !Object.hasOwn(host, name))) throw new Error(`Missing host export: ${from}/${name}`)
     return name === null ? host : Reflect.get(host, name)
   })
-  const factory = new Function(...entry.bindings.map(({ local }) => local), '"use strict";\n' + entry.body)
-  return factory(...values)
+  return compilePluginFactory(entry)(...values)
+}
+
+/** Compile without evaluating so the linker and the runtime accept the same synchronous syntax. */
+export function compilePluginFactory(entry: LinkedPluginModule) {
+  return new Function(...entry.bindings.map(({ local }) => local), '"use strict";\n' + entry.body)
 }

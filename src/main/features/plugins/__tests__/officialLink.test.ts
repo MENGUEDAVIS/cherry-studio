@@ -30,3 +30,17 @@ it.each([
     /Unexpected|Unsupported/
   )
 })
+
+it.each(['await Promise.resolve()', 'for await (const item of []) {}', 'export default await Promise.resolve({})'])(
+  'rejects asynchronous module initialization during linking: %s',
+  (source) => {
+    const entry = source.startsWith('export') ? source : source + '; export default {}'
+    expect(() => linkPluginEntry(entry, allowedImports('server'))).toThrow(SyntaxError)
+  }
+)
+
+it('leaves await inside async methods intact without executing the entry during linking', async () => {
+  const entry = linkPluginEntry('export default async () => await Promise.resolve(42)', allowedImports('ui'))
+  const invoke = instantiatePluginModule(entry, new Map()) as () => Promise<number>
+  expect(await invoke()).toBe(42)
+})
