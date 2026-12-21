@@ -3,13 +3,14 @@ import { createPrivateKey, createPublicKey } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import { FlattenedSign } from 'jose'
 import semver from 'semver'
 
 import { inspectOfficialArchive, maxArchiveBytes } from '../../src/main/features/plugins/package/official/archive'
 import type { Catalog, Release } from '../../src/main/features/plugins/package/official/contracts'
-import { npmIntegrity, npmMetadata, unpackNpm } from '../../src/main/features/plugins/package/official/npm'
+import { npmIntegrity, readNpmTarball } from '../../src/main/features/plugins/package/official/npm'
 import {
   assetUrl,
   capabilityDigest,
@@ -39,16 +40,21 @@ async function sign(payload: Buffer) {
   return new FlattenedSign(payload).setProtectedHeader(catalogHeader).sign(key)
 }
 
-function pack(bytes: Buffer, metadata: ReturnType<typeof npmMetadata>) {
+function readTarball(path: string) {
+  const data = readRegularFile(path, maxTarballBytes)
+  return { data, integrity: npmIntegrity(data) }
+}
+
+function pack(bytes: Buffer, metadata: object) {
   const cwd = mkdtempSync(join(tmpdir(), 'cherry-npm-'))
   try {
     writeFileSync(join(cwd, 'package.json'), JSON.stringify(metadata))
     writeFileSync(join(cwd, 'package.cherry'), bytes)
     const output = execFileSync('npm', ['pack', '--ignore-scripts', '--json'], { cwd, encoding: 'utf8' })
     const [packed] = JSON.parse(output)
-    const data = readRegularFile(join(cwd, basename(packed.filename)), maxTarballBytes)
-    if (npmIntegrity(data) !== packed.integrity) throw new Error('Unexpected npm pack integrity')
-    return data
+    const tarball = readTarball(join(cwd, basename(packed.filename)))
+    if (tarball.integrity !== packed.integrity) throw new Error('Unexpected npm pack integrity')
+    return tarball
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
@@ -62,13 +68,21 @@ function packageRelease(path: string, sourceSha: string, create: boolean): Relea
   if (basename(path) !== fileName) throw new Error('Unexpected release filename')
   const tarball = join(dirname(path), 'package.tgz')
   const target = { pluginId: manifest.pluginId, version: manifest.version, sourceSha }
-  const data = create ? pack(bytes, npmMetadata(target)) : readRegularFile(tarball, maxTarballBytes)
-  const transport = { integrity: npmIntegrity(data), tarballLength: data.length }
-  if (!unpackNpm(data, { ...target, ...transport }).equals(bytes)) throw new Error('npm payload mismatch')
+  const metadata = {
+    name: npmPackage(target),
+    version: target.version,
+    repository: { type: 'git', url: 'git+https://github.com/CherryHQ/cherry-studio.git' },
+    cherrySource: sourceSha
+  }
+  const { data, integrity } = create ? pack(bytes, metadata) : readTarball(tarball)
+  const payload = readNpmTarball(data)
+  if (!isDeepStrictEqual(payload.metadata, metadata)) throw new Error('Unexpected npm package identity')
+  if (!payload.archive.equals(bytes)) throw new Error('npm payload mismatch')
   if (create) writeFileSync(tarball, data, { flag: 'wx' })
   return {
     ...target,
-    ...transport,
+    integrity,
+    tarballLength: data.length,
     channel: semver.prerelease(manifest.version) ? 'preview' : 'stable',
     platform: 'universal',
     engines: manifest.extension.engines,

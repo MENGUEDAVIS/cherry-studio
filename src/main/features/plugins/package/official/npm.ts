@@ -1,37 +1,20 @@
 import { createHash } from 'node:crypto'
-import { isDeepStrictEqual } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 
 import { list } from 'tar'
+import * as z from 'zod'
 
 import { maxArchiveBytes } from './archive'
 import type { Release } from './contracts'
 import { readOfficialJson } from './manifest'
 import { maxTarballBytes, npmPackage } from './trust'
 
-type Identity = Pick<Release, 'pluginId' | 'version' | 'sourceSha'>
-
-export function npmMetadata(target: Identity) {
-  return {
-    name: npmPackage(target),
-    version: target.version,
-    repository: { type: 'git', url: 'git+https://github.com/CherryHQ/cherry-studio.git' },
-    cherrySource: target.sourceSha
-  }
-}
-
 export function npmIntegrity(bytes: Uint8Array) {
   return 'sha512-' + createHash('sha512').update(bytes).digest('base64')
 }
 
 // Never extract npm files to disk or resolve their dependencies. Only the inner archive reaches installation.
-export function unpackNpm(bytes: Buffer, release: Identity & Pick<Release, 'integrity' | 'tarballLength'>) {
-  if (
-    bytes.length !== release.tarballLength ||
-    bytes.length > maxTarballBytes ||
-    npmIntegrity(bytes) !== release.integrity
-  )
-    throw new Error('npm integrity mismatch')
+export function readNpmTarball(bytes: Buffer) {
   const tar = gunzipSync(bytes, { maxOutputLength: maxTarballBytes })
   if (!tar.subarray(0, 8).equals(Buffer.from('package/'))) throw new Error('Invalid npm archive')
   const files = new Map<string, Buffer[]>()
@@ -50,11 +33,25 @@ export function unpackNpm(bytes: Buffer, release: Identity & Pick<Release, 'inte
   }).end(tar)
   const metadata = files.get('package/package.json')
   const archive = files.get('package/package.cherry')
+  if (!metadata || !archive) throw new Error('Unexpected npm entries')
+  return { metadata: readOfficialJson(Buffer.concat(metadata), 4096), archive: Buffer.concat(archive) }
+}
+
+const identity = z.object({ name: z.string(), version: z.string() })
+
+export function unpackNpm(
+  bytes: Buffer,
+  release: Pick<Release, 'pluginId' | 'version' | 'integrity' | 'tarballLength'>
+) {
   if (
-    !metadata ||
-    !archive ||
-    !isDeepStrictEqual(readOfficialJson(Buffer.concat(metadata), 4096), npmMetadata(release))
+    bytes.length !== release.tarballLength ||
+    bytes.length > maxTarballBytes ||
+    npmIntegrity(bytes) !== release.integrity
   )
+    throw new Error('npm integrity mismatch')
+  const { metadata, archive } = readNpmTarball(bytes)
+  const result = identity.safeParse(metadata)
+  if (!result.success || result.data.name !== npmPackage(release) || result.data.version !== release.version)
     throw new Error('Unexpected npm package identity')
-  return Buffer.concat(archive)
+  return archive
 }
