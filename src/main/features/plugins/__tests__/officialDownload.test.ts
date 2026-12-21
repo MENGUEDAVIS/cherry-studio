@@ -55,3 +55,50 @@ it('limits redirects, streamed bytes and cancellation while accepting verified r
   c.close()
   await expect(c.download(id, '1.0.0')).rejects.toThrow()
 })
+
+it('retries a transient asset host failure once after a redirect', async () => {
+  const { client, fetch, assets, id, releases } = await fixture()
+  const c = client()
+  await c.refresh()
+  const target = 'https://release-assets.githubusercontent.com/retry'
+  assets.set(target, assets.get(releases[0].assetUrl)!)
+  fetch.mockResolvedValueOnce(Response.redirect(target)).mockResolvedValueOnce(new Response(null, { status: 503 }))
+  expect((await c.download(id, '1.0.0')).archive.sha256).toBe(releases[0].sha256)
+  fetch
+    .mockResolvedValueOnce(Response.redirect(target))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+  await expect(c.download(id, '1.0.0')).rejects.toThrow('503')
+})
+
+it('cancels a waiter without waiting for or disrupting the active transfer', async () => {
+  const { client, fetch, assets, id, releases } = await fixture()
+  const c = client()
+  await c.refresh()
+  const started = Promise.withResolvers<void>()
+  const response = Promise.withResolvers<Response>()
+  fetch.mockImplementationOnce(() => {
+    started.resolve()
+    return response.promise
+  })
+  const first = c.download(id, '1.0.0')
+  await started.promise
+  const abort = new AbortController()
+  const second = c.download(id, '1.1.0', { signal: abort.signal }).catch((error) => error)
+  abort.abort()
+  const result = await Promise.race([second, new Promise((resolve) => setImmediate(resolve))])
+  response.resolve(new Response(new Uint8Array(assets.get(releases[0].assetUrl)!)))
+  await first
+  await second
+  expect(result).toBe(abort.signal.reason)
+  expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+it('rejects an expired checkpoint even when the server responds 304', async () => {
+  const { client, fetch } = await fixture()
+  await client().refresh()
+  const now = Date.now()
+  vi.spyOn(Date, 'now').mockReturnValue(now + 3601_000)
+  fetch.mockResolvedValueOnce(new Response(null, { status: 304 }))
+  await expect(client().refresh()).rejects.toThrow('Expired catalog')
+})

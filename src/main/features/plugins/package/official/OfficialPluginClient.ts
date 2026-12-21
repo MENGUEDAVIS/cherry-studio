@@ -54,7 +54,8 @@ async function download(
   options: { etag?: string | null; progress?: DownloadOptions['progress'] } = {}
 ) {
   let target = url
-  for (let attempt = 0; ; attempt++) {
+  let retried = false
+  for (;;) {
     signal.throwIfAborted()
     const response = await fetch(target, {
       redirect: 'manual',
@@ -65,7 +66,10 @@ async function download(
     if (response.status !== 200) {
       await response.body?.cancel()
       if (response.status === 304 && options.etag) return null
-      if (response.status >= 500 && attempt === 0) continue
+      if (response.status >= 500 && !retried) {
+        retried = true
+        continue
+      }
       if ([301, 302, 303, 307, 308].includes(response.status) && url !== catalogUrl && target === url) {
         const next = new URL(response.headers.get('location') ?? '')
         if (next.origin !== 'https://release-assets.githubusercontent.com' || next.username || next.password)
@@ -148,7 +152,12 @@ export class OfficialPluginClient {
       AbortSignal.timeout(90000),
       ...(options.signal ? [options.signal] : [])
     ])
-    return this.transfer.runExclusive(async () => {
+    signal.throwIfAborted()
+    // The mutex cannot cancel one waiter. Reject promptly and skip its work when the lock becomes available.
+    const cancelled = Promise.withResolvers<never>()
+    const abort = () => cancelled.reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    const transfer = this.transfer.runExclusive(async () => {
       signal.throwIfAborted()
       const cached = await readCheckpoint()
       if (!cached) throw new Error('Refresh the official catalog first')
@@ -167,6 +176,7 @@ export class OfficialPluginClient {
         return verified
       })
     })
+    return Promise.race([transfer, cancelled.promise]).finally(() => signal.removeEventListener('abort', abort))
   }
 
   // Keep checkpoint promotion out of the final verification and commit window.
