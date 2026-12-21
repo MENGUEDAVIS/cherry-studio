@@ -500,6 +500,7 @@ const allConfigs: UserConfig = {
         '@cherrystudio/protocol/ui/diff': resolve('packages/protocol/src/ui/diff.ts'),
         '@cherrystudio/protocol/ui/menu': resolve('packages/protocol/src/ui/menu.ts'),
         '@cherrystudio/protocol/ui/right-panel': resolve('packages/protocol/src/ui/rightPanel.ts'),
+        '@cherrystudio/plugin-sdk/build': resolve('packages/plugin-sdk/src/shared/hostImports.ts'),
         '@cherrystudio/plugin-sdk/ui/agent': resolve('packages/plugin-sdk/src/ui/agent/index.ts'),
         '@cherrystudio/plugin-sdk/host': resolve('packages/plugin-sdk/src/host/index.ts'),
         '@cherrystudio/plugin-github/ui': resolve('plugins/github/src/ui/index.ts'),
