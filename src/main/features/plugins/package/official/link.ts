@@ -90,7 +90,7 @@ export function linkOfficialEntries(
   const decode = new TextDecoder('utf-8', { fatal: true })
   function link(side: keyof typeof hostImports) {
     const path = manifest.extension.native[side]
-    if (path) return linkPluginEntry(decode.decode(files[path.slice(2)]), allowedImports(side))
+    return path ? linkPluginEntry(decode.decode(files[path.slice(2)]), allowedImports(side)) : undefined
   }
   const css = decode.decode(files[namespace + '/ui/styles.css'])
   if (css && !css.startsWith(`@scope ([data-cherry-plugin="${manifest.pluginId}"]) {\n`)) {
