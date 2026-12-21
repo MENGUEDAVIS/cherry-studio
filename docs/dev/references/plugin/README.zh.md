@@ -36,6 +36,8 @@ sources:
 
 [插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)从 `plugin.json` 读取声明式 UI 扩展。已安装的插件包不能要求宿主解析任意 npm 导入。
 
-加载官方原生插件需要显式配置信任客户端。插件自行选择构建工具和源码布局。运行 `pnpm --dir plugins/github run build`，通过 GitHub 插件的 [Vite 配置](../../../../plugins/github/vite.config.ts)检查源码导入并打包私有依赖。运行 `pnpm plugin:pack plugins/github/dist artifacts` 封装构建目录。其他工具也可以提供相同布局，每个声明的入口对应一个扁平 ESM 文件，UI 作用域样式可选。[链接器](../../../../src/main/features/plugins/package/official/link.ts)在封装、回验、签名和激活时检查外部模块和 CSS 作用域。[运行时](../../../../src/main/features/plugins/package/official/runtime.ts)将各入口绑定到宿主的模块实例。原生代码以宿主权限运行，导入检查不提供沙箱隔离。
+加载官方原生插件需要显式配置信任客户端。插件自行选择构建工具和源码布局。运行 `pnpm --dir plugins/github run build`，通过 GitHub 插件的 [Vite 配置](../../../../plugins/github/vite.config.ts)构建插件。在配置文件中从 `@cherrystudio/plugin-cli/vite` 导入 `cherryPlugin`，将 `cherryPlugin()` 添加到插件数组。在插件目录下通过 `--mode server` 或 `--mode ui` 运行 Vite。[适配器](../../../../packages/plugin-cli/src/vite.ts)在打包前按插件的依赖声明检查契约导入，并将 [`@cherrystudio/plugin-sdk/build`](../../../../packages/plugin-sdk/src/shared/hostImports.ts) 的 `allowedImports(side)` 所列模块保留为外部依赖。链接器使用同一份清单，独立于 Vite 运行。
+
+运行 `pnpm plugin:pack plugins/github/dist artifacts` 封装构建目录。其他工具也可以提供相同布局，每个声明的入口对应一个扁平 ESM 文件，UI 作用域样式可选。[链接器](../../../../src/main/features/plugins/package/official/link.ts)在封装、回验、签名和激活时检查外部模块和 CSS 作用域。[运行时](../../../../src/main/features/plugins/package/official/runtime.ts)将各入口绑定到宿主的模块实例。原生代码以宿主权限运行，导入检查不提供沙箱隔离。
 
 如果插件包包含 UI，主窗口必须先验证其扩展项，插件管理器才能提交激活结果。每个参与的[窗口注册表](../../../../src/renderer/services/plugins/uiPluginRegistry.ts)独立发布已提交激活代次的扩展项和作用域样式，并在禁用或销毁时移除它们。只要内置 GitHub 插件仍在注册表中，宿主就会拒绝加载官方 GitHub 插件包。
