@@ -6,43 +6,32 @@ work=${RUNNER_TEMP:?}
 checkout="$work/distribution"
 cli=(node --import tsx scripts/official-plugins/release.ts)
 
-# Only public HTTPS downloads, with at most one redirect to the GitHub asset origin.
 download() {
-  local source=$1 output=$2 limit=$3 redirect
-  local options=(-q --proto '=https' --fail --silent --show-error --max-time 90 --retry 2 --max-filesize "$limit" -o "$output")
-  redirect=$(curl "${options[@]}" --write-out '%{redirect_url}' "$source")
-  if [[ -n $redirect ]]; then
-    [[ $redirect == https://release-assets.githubusercontent.com/* ]] || exit 1
-    curl "${options[@]}" "$redirect"
-  fi
+  curl -q --proto '=https' --fail --silent --show-error --max-time 90 --retry 2 --max-filesize "$3" -o "$2" "$1"
 }
 
-publish_assets() {
-  local file=$1 metadata tag url draft asset
-  metadata=$("${cli[@]}" check "$file" "$GITHUB_SHA")
-  tag=$(jq -er .tag <<<"$metadata")
+publish_npm() {
+  local file=$1 metadata tarball url status tag
+  metadata=$("${cli[@]}" pack "$file" "$GITHUB_SHA")
   url=$(jq -er .assetUrl <<<"$metadata")
-  [[ $url == "https://github.com/$repo/releases/download/$tag/$(basename "$file")" ]] || exit 1
-  if ! draft=$(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft); then
-    gh release create "$tag" "$file" "$file.jws" -R "$repo" --draft --latest=false \
-      --title "$tag" --notes "CherryHQ/cherry-studio@$GITHUB_SHA"
-    draft=true
-  fi
-  # Retry an interrupted publication only if all remote bytes match. Never replace assets.
-  if [[ $draft == true ]]; then
-    mkdir "$work/draft"
-    for asset in "$file" "$file.jws"; do
-      gh release download "$tag" -R "$repo" --pattern "$(basename "$asset")" --dir "$work/draft"
-      cmp "$asset" "$work/draft/$(basename "$asset")"
-    done
-    gh release edit "$tag" -R "$repo" --draft=false --latest=false
-  fi
+  tag=$(jq -er .channel <<<"$metadata")
+  tarball="$(dirname "$file")/package.tgz"
+  status=$(curl -q --proto '=https' --silent --show-error --max-time 30 --head -o /dev/null --write-out '%{http_code}' "$url")
+  case "$status" in
+    200) download "$url" "$work/existing.tgz" "$(jq -er .tarballLength <<<"$metadata")"
+         cmp "$tarball" "$work/existing.tgz" ;;
+    404) npm publish "$tarball" --ignore-scripts --access public --provenance --tag "$tag" --registry=https://registry.npmjs.org ;;
+    *) echo "Unexpected npm response: $status" >&2; exit 1 ;;
+  esac
+}
+
+verify_npm() {
+  local file=$1 metadata
+  metadata=$("${cli[@]}" check "$file" "$GITHUB_SHA")
   mkdir "$work/readback"
-  for asset in "$file" "$file.jws"; do
-    local path="$work/readback/${asset##*/}"
-    download "${url%/*}/${asset##*/}" "$path" "$(wc -c < "$asset" | tr -d ' ')"
-    cmp "$asset" "$path"
-  done
+  download "$(jq -er .assetUrl <<<"$metadata")" "$work/readback/package.tgz" "$(jq -er .tarballLength <<<"$metadata")"
+  cmp "$(dirname "$file")/package.tgz" "$work/readback/package.tgz"
+  cp "$file" "$work/readback/"
 }
 
 prepare_catalog() {
@@ -89,7 +78,8 @@ push_catalog() {
 }
 
 case "$1" in
-  assets) [[ $# == 2 ]] || exit 1; publish_assets "$2" ;;
+  npm) [[ $# == 2 ]] || exit 1; publish_npm "$2" ;;
+  verify-npm) [[ $# == 2 ]] || exit 1; verify_npm "$2" ;;
   prepare) prepare_catalog ;;
   sign) sign_catalog ;;
   push) push_catalog ;;

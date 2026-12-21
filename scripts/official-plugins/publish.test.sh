@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Use the real CLI, a local Git remote and simulated GitHub Release and anonymous download endpoints.
+# Use the real CLI, a local Git remote and simulated npm publish and anonymous download endpoints.
 set -euo pipefail
 
 fixture=$(mktemp -d)
@@ -12,14 +12,14 @@ git -C "$fixture/seed" commit -q --allow-empty -m initialize
 git clone -q --bare "$fixture/seed" "$fixture/remote"
 git config --file "$fixture/config" url."$fixture/remote".insteadOf https://github.com/CherryHQ/cherry-studio-plugins.git
 mkdir "$fixture/bin"
-cat > "$fixture/bin/gh" <<'STUB'
+export REAL_NPM
+REAL_NPM=$(command -v npm)
+cat > "$fixture/bin/npm" <<'STUB'
 #!/usr/bin/env bash
 set -eu
-case "$2" in
-  view) cat "$fixture/draft" ;;
-  create) mkdir "$fixture/assets"; cp "$4" "$5" "$fixture/assets"; echo true > "$fixture/draft" ;;
-  download) cp "$fixture/assets/$7" "$9" ;;
-  edit) echo false > "$fixture/draft" ;;
+case "$1" in
+  pack) exec "$REAL_NPM" "$@" ;;
+  publish) test ! -e "$fixture/registry.tgz"; cp "$2" "$fixture/registry.tgz" ;;
   *) exit 1 ;;
 esac
 STUB
@@ -30,11 +30,12 @@ while [[ $1 != -o ]]; do shift; done
 url=${!#}
 case "$url" in
   https://raw.githubusercontent.com/*) git -C "$fixture/remote" show HEAD:catalog.json > "$2" ;;
-  https://github.com/*)
-    [[ $(cat "$fixture/draft") == false ]] || { echo "Draft assets are private" >&2; exit 1; }
-    echo "https://release-assets.githubusercontent.com/${url##*/}"
-    ;;
-  https://release-assets.githubusercontent.com/*) cp "$fixture/assets/${url##*/}" "$2" ;;
+  https://registry.npmjs.org/@cherrystudio/official-*/-/*.tgz)
+    if [[ $2 == /dev/null ]]; then
+      if [[ -f $fixture/registry.tgz ]]; then echo 200; else echo 404; fi
+    else
+      cp "$fixture/registry.tgz" "$2"
+    fi ;;
   *) exit 1 ;;
 esac
 STUB
@@ -44,27 +45,19 @@ unset GH_TOKEN GITHUB_TOKEN
 node <<'NODE'
 const {generateKeyPairSync}=require('node:crypto')
 const {writeFileSync}=require('node:fs')
-for(const role of ['native','catalog']){
+{
   const {publicKey,privateKey}=generateKeyPairSync('ed25519')
-  const path=process.env.fixture+'/'+role
+  const path=process.env.fixture+'/catalog'
   writeFileSync(path,privateKey.export({format:'pem',type:'pkcs8'}),{mode:0o600})
   writeFileSync(path+'.pub',publicKey.export({format:'pem',type:'spki'}))
 }
 NODE
-export PLUGIN_NATIVE_PUBLIC_KEY PLUGIN_CATALOG_PUBLIC_KEY GITHUB_SHA PLUGIN_ID
+export PLUGIN_CATALOG_PUBLIC_KEY GITHUB_SHA PLUGIN_ID
 : "${PLUGIN_ID:?Set PLUGIN_ID to the selected manifest name}"
-PLUGIN_NATIVE_PUBLIC_KEY=$(cat "$fixture/native.pub")
 PLUGIN_CATALOG_PUBLIC_KEY=$(cat "$fixture/catalog.pub")
 GITHUB_SHA=$(git rev-parse HEAD)
 package="$fixture/${1##*/}"
 cp "$1" "$package"
-sign_package() {
-  PLUGIN_SIGNING_KEY="$(cat "$fixture/native")" node --import tsx scripts/official-plugins/release.ts sign "$package" "$GITHUB_SHA"
-}
-if PLUGIN_ID=cherry.unknown sign_package; then exit 1; fi
-test ! -e "$package.jws"
-sign_package
-
 run_step() { bash scripts/official-plugins/publish.sh "$@"; }
 stage() {
   export RUNNER_TEMP="$fixture/$1"
@@ -78,21 +71,25 @@ expect_failure() {
 
 export ACTION=append BOOTSTRAP=true
 stage first
-run_step assets "$package"
-[[ $(cat "$fixture/draft") == false ]]
+expect_failure env PLUGIN_ID=cherry.unknown bash scripts/official-plugins/publish.sh npm "$package"
+test ! -e "$fixture/registry.tgz"
+run_step npm "$package"
+run_step verify-npm "$package"
 sign_catalog
 run_step push
 first=$(git -C "$fixture/remote" rev-parse HEAD)
 
 export BOOTSTRAP=false
 stage interrupted
-echo tampered >> "$fixture/assets/${package##*/}"
-expect_failure run_step assets "$package"
+echo tampered >> "$fixture/registry.tgz"
+expect_failure run_step verify-npm "$package"
 # A failed readback must leave discovery on the last verified snapshot.
 [[ $(git -C "$fixture/remote" rev-parse HEAD) == "$first" ]]
-cp "$package" "$fixture/assets"
+cp "$fixture/package.tgz" "$fixture/registry.tgz"
+rm "$fixture/package.tgz"
 stage retry
-run_step assets "$package"
+run_step npm "$package"
+run_step verify-npm "$package"
 expect_failure sign_catalog
 
 export ACTION=renew

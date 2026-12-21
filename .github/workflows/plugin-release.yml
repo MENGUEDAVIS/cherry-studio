@@ -27,7 +27,6 @@ concurrency:
 
 env:
   PLUGIN_ID: ${{ inputs.plugin_id }}
-  PLUGIN_NATIVE_PUBLIC_KEY: ${{ vars.PLUGIN_NATIVE_PUBLIC_KEY }}
   PLUGIN_CATALOG_PUBLIC_KEY: ${{ vars.PLUGIN_CATALOG_PUBLIC_KEY }}
 
 jobs:
@@ -49,9 +48,12 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  native:
+  npm:
+    permissions:
+      contents: read
+      id-token: write
     needs: build
-    environment: official-plugin-native
+    environment: official-plugin-npm
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -65,24 +67,22 @@ jobs:
         with:
           name: unsigned-plugin
           path: ${{ runner.temp }}/package
-      - name: Sign only the inspected package inventory
-        env:
-          PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_NATIVE_SIGNING_KEY }}
-        run: node --import tsx scripts/official-plugins/release.ts sign "$RUNNER_TEMP/package/"*.cherry "$GITHUB_SHA"
+      - name: Publish the verified archive through npm trusted publishing
+        run: bash scripts/official-plugins/publish.sh npm "$RUNNER_TEMP/package/"*.cherry
       - uses: actions/upload-artifact@v7
         with:
-          name: signed-plugin
-          path: ${{ runner.temp }}/package/*.cherry*
+          name: npm-plugin
+          path: ${{ runner.temp }}/package/*
           if-no-files-found: error
           overwrite: true
 
   publish:
-    needs: native
+    needs: npm
     if: >-
       always() && !cancelled() && github.repository == 'CherryHQ/cherry-studio' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      ((inputs.operation == 'append' && needs.native.result == 'success') ||
-      (inputs.operation != 'append' && needs.native.result == 'skipped'))
+      ((inputs.operation == 'append' && needs.npm.result == 'success') ||
+      (inputs.operation != 'append' && needs.npm.result == 'skipped'))
     environment: official-plugin-catalog
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -101,13 +101,11 @@ jobs:
       - uses: actions/download-artifact@v8
         if: inputs.operation == 'append'
         with:
-          name: signed-plugin
+          name: npm-plugin
           path: ${{ runner.temp }}/package
-      - name: Verify draft and anonymously download published assets
+      - name: Compare the public npm tarball with the approved package
         if: inputs.operation == 'append'
-        env:
-          GH_TOKEN: ${{ secrets.PLUGIN_DISTRIBUTION_TOKEN }}
-        run: bash scripts/official-plugins/publish.sh assets "$RUNNER_TEMP/package/"*.cherry
+        run: bash scripts/official-plugins/publish.sh verify-npm "$RUNNER_TEMP/package/"*.cherry
       - name: Sign the next catalog after verifying the previous checkpoint
         env:
           PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_CATALOG_SIGNING_KEY }}
