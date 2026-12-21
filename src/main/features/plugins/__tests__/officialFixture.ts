@@ -1,18 +1,38 @@
 import { generateKeyPairSync } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { FlattenedSign } from 'jose'
+import { create } from 'tar'
 import { vi } from 'vitest'
 
 import { packOfficialArchive } from '../package/official/archive'
 import type { Catalog, Release } from '../package/official/contracts'
+import { npmIntegrity, npmMetadata } from '../package/official/npm'
 import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
-import { assetUrl, capabilityDigest, catalogUrl, headers, nativePayload } from '../package/official/trust'
+import { assetUrl, capabilityDigest, catalogUrl, catalogHeader } from '../package/official/trust'
+
+export function npmFixture(metadata: unknown, bytes: Uint8Array, extra: string[] = []) {
+  const cwd = mkdtempSync(join(tmpdir(), 'official-npm-'))
+  try {
+    writeFileSync(join(cwd, 'package.json'), JSON.stringify(metadata))
+    writeFileSync(join(cwd, 'package.cherry'), bytes)
+    writeFileSync(join(cwd, 'index.js'), 'throw new Error()')
+    const file = join(cwd, 'package.tgz')
+    create({ cwd, file, sync: true, gzip: true, prefix: 'package', portable: true }, [
+      'package.json',
+      'package.cherry',
+      ...extra
+    ])
+    return readFileSync(file)
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+}
 
 export async function officialFixture() {
-  const native = generateKeyPairSync('ed25519')
   const catalog = generateKeyPairSync('ed25519')
-  const keys = { native: native.publicKey, catalog: catalog.publicKey }
   const host = {
     platform: 'linux-x64',
     channel: 'stable',
@@ -34,7 +54,10 @@ export async function officialFixture() {
     )
     const sourceSha = 'b'.repeat(40)
     const url = assetUrl(archive.manifest)
+    const tarball = npmFixture(npmMetadata({ ...archive.manifest, sourceSha }), archive.bytes)
     releases.push({
+      integrity: npmIntegrity(tarball),
+      tarballLength: tarball.length,
       pluginId: manifest.name,
       version,
       sourceSha,
@@ -46,11 +69,7 @@ export async function officialFixture() {
       sha256: archive.sha256,
       length: archive.bytes.length
     })
-    const signed = await new FlattenedSign(nativePayload(archive, sourceSha))
-      .setProtectedHeader(headers.native)
-      .sign(native.privateKey)
-    assets.set(url, Buffer.from(archive.bytes))
-    assets.set(url + '.jws', Buffer.from(JSON.stringify({ protected: signed.protected, signature: signed.signature })))
+    assets.set(url, tarball)
   }
   async function publish(sequence: number, change: Partial<Catalog> = {}) {
     const value = {
@@ -62,7 +81,7 @@ export async function officialFixture() {
       ...change
     }
     const signed = await new FlattenedSign(Buffer.from(JSON.stringify(value)))
-      .setProtectedHeader(headers.catalog)
+      .setProtectedHeader(catalogHeader)
       .sign(catalog.privateKey)
     assets.set(catalogUrl, Buffer.from(JSON.stringify(signed)))
   }
@@ -73,7 +92,7 @@ export async function officialFixture() {
     return new Response(new Uint8Array(raw), { headers: { etag: '"revision"' } })
   })
   return {
-    client: () => new OfficialPluginClient(keys, host),
+    client: () => new OfficialPluginClient(catalog.publicKey, host),
     publish,
     releases,
     fetch,

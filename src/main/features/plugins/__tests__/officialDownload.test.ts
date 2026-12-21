@@ -6,7 +6,8 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 
-import { officialFixture } from './officialFixture'
+import { npmIntegrity, npmMetadata, unpackNpm } from '../package/official/npm'
+import { npmFixture, officialFixture } from './officialFixture'
 
 async function fixture() {
   const dir = await mkdtemp(join(tmpdir(), 'official-download-'))
@@ -35,40 +36,53 @@ it('shares refresh, revalidates a 304 after restart and retains the last signed 
   expect(fetch).toHaveBeenCalledTimes(4)
 })
 
-it('limits redirects, streamed bytes and cancellation while accepting verified redirected assets', async () => {
-  const { client, fetch, assets, id, releases } = await fixture()
+it('rejects redirects, oversized responses and altered registry bytes before unpacking', async () => {
+  const { client, fetch, id, releases, assets } = await fixture()
   const c = client()
   await c.refresh()
-  const url = releases[0].assetUrl
+  const [release] = releases
   fetch.mockResolvedValueOnce(Response.redirect('https://example.org/asset'))
-  await expect(c.download(id, '1.0.0')).rejects.toThrow('redirect')
-  fetch.mockResolvedValueOnce(new Response(new Uint8Array(releases[0].length + 1)))
+  await expect(c.download(id, '1.0.0')).rejects.toThrow('HTTP 302')
+  fetch.mockResolvedValueOnce(new Response(new Uint8Array(release.tarballLength + 1)))
   await expect(c.download(id, '1.0.0')).rejects.toThrow('limit')
-  const abort = new AbortController()
-  await expect(c.download(id, '1.0.0', { signal: abort.signal, progress: () => abort.abort() })).rejects.toThrow()
-  const target = 'https://release-assets.githubusercontent.com/release'
-  assets.set(target, assets.get(url)!)
-  fetch.mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(Response.redirect(target))
-  const progress = vi.fn()
-  expect((await c.download(id, '1.0.0', { progress })).archive.sha256).toBe(releases[0].sha256)
-  expect(progress).toHaveBeenLastCalledWith(releases[0].length, releases[0].length)
-  c.close()
-  await expect(c.download(id, '1.0.0')).rejects.toThrow()
+  const changed = new Uint8Array(assets.get(release.assetUrl)!)
+  changed[0] ^= 1
+  fetch.mockResolvedValueOnce(new Response(changed))
+  await expect(c.download(id, '1.0.0')).rejects.toThrow('integrity')
 })
 
-it('retries a transient asset host failure once after a redirect', async () => {
-  const { client, fetch, assets, id, releases } = await fixture()
+it('refuses extra files, duplicate payloads and mismatched package identities even with matching integrity', async () => {
+  const { releases } = await fixture()
+  const [release] = releases
+  const metadata = npmMetadata(release)
+  const bytes = Buffer.from('payload')
+  for (const tarball of [
+    npmFixture(metadata, bytes, ['index.js']),
+    npmFixture(metadata, bytes, ['package.cherry']),
+    npmFixture({ ...metadata, version: '1.0.1' }, bytes)
+  ]) {
+    expect(() =>
+      unpackNpm(tarball, { ...release, integrity: npmIntegrity(tarball), tarballLength: tarball.length })
+    ).toThrow(/Unexpected npm/)
+  }
+})
+
+it('reports npm bytes, cancels transfers and retries a transient error only once', async () => {
+  const { client, fetch, id, releases } = await fixture()
   const c = client()
   await c.refresh()
-  const target = 'https://release-assets.githubusercontent.com/retry'
-  assets.set(target, assets.get(releases[0].assetUrl)!)
-  fetch.mockResolvedValueOnce(Response.redirect(target)).mockResolvedValueOnce(new Response(null, { status: 503 }))
-  expect((await c.download(id, '1.0.0')).archive.sha256).toBe(releases[0].sha256)
+  const abort = new AbortController()
+  await expect(c.download(id, '1.0.0', { signal: abort.signal, progress: () => abort.abort() })).rejects.toThrow()
+  fetch.mockResolvedValueOnce(new Response(null, { status: 503 }))
+  const progress = vi.fn()
+  expect((await c.download(id, '1.0.0', { progress })).archive.sha256).toBe(releases[0].sha256)
+  expect(progress).toHaveBeenLastCalledWith(releases[0].tarballLength, releases[0].tarballLength)
   fetch
-    .mockResolvedValueOnce(Response.redirect(target))
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
   await expect(c.download(id, '1.0.0')).rejects.toThrow('503')
+  c.close()
+  await expect(c.download(id, '1.0.0')).rejects.toThrow()
 })
 
 it('cancels a waiter without waiting for or disrupting the active transfer', async () => {
@@ -91,7 +105,7 @@ it('cancels a waiter without waiting for or disrupting the active transfer', asy
   await first
   await second
   expect(result).toBe(abort.signal.reason)
-  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(fetch).toHaveBeenCalledTimes(2)
 })
 
 it('rejects an expired checkpoint even when the server responds 304', async () => {

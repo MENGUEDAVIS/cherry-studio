@@ -1,3 +1,4 @@
+import type { KeyObject } from 'node:crypto'
 import { lstat, readFile, mkdir } from 'node:fs/promises'
 
 import { Mutex } from 'async-mutex'
@@ -9,11 +10,10 @@ import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import type { Release } from './contracts'
+import { unpackNpm } from './npm'
 import {
   catalogUrl,
   maxCatalogBytes,
-  maxSignatureBytes,
-  type ReleaseKeys,
   type ReleaseRequest,
   selectRelease,
   verifyCatalog,
@@ -23,7 +23,6 @@ import {
 export type OfficialHost = Omit<ReleaseRequest, 'pluginId' | 'version'>
 export interface OfficialPayload {
   bytes: Uint8Array
-  signature: Uint8Array
 }
 export interface DownloadOptions {
   signal?: AbortSignal
@@ -53,11 +52,10 @@ async function download(
   signal: AbortSignal,
   options: { etag?: string | null; progress?: DownloadOptions['progress'] } = {}
 ) {
-  let target = url
   let retried = false
   for (;;) {
     signal.throwIfAborted()
-    const response = await fetch(target, {
+    const response = await fetch(url, {
       redirect: 'manual',
       credentials: 'omit',
       signal,
@@ -68,13 +66,6 @@ async function download(
       if (response.status === 304 && options.etag) return null
       if (response.status >= 500 && !retried) {
         retried = true
-        continue
-      }
-      if ([301, 302, 303, 307, 308].includes(response.status) && url !== catalogUrl && target === url) {
-        const next = new URL(response.headers.get('location') ?? '')
-        if (next.origin !== 'https://release-assets.githubusercontent.com' || next.username || next.password)
-          throw new Error('Untrusted asset redirect')
-        target = next.href
         continue
       }
       throw new Error(`Plugin download failed (HTTP ${response.status})`)
@@ -113,7 +104,7 @@ export class OfficialPluginClient {
   private readonly stop = new AbortController()
   private refreshing?: Promise<Release[]>
   constructor(
-    private readonly keys: ReleaseKeys,
+    private readonly key: KeyObject,
     private readonly host: OfficialHost
   ) {}
 
@@ -135,7 +126,7 @@ export class OfficialPluginClient {
     return this.policy.runExclusive(async () => {
       const raw = result?.raw ?? previous?.raw
       if (!raw) throw new Error('Missing catalog')
-      const catalog = await verifyCatalog(raw, this.keys, previous?.raw)
+      const catalog = await verifyCatalog(raw, this.key, previous?.raw)
       signal.throwIfAborted()
       if (result) {
         const data = snapshot.parse({ etag: result.etag, signed: raw.toString('utf8') })
@@ -162,16 +153,16 @@ export class OfficialPluginClient {
       const cached = await readCheckpoint()
       if (!cached) throw new Error('Refresh the official catalog first')
       const request = { ...this.host, pluginId, version }
-      const release = selectRelease(await verifyCatalog(cached.raw, this.keys), request)
+      const release = selectRelease(await verifyCatalog(cached.raw, this.key), request)
       if (
         !semver.satisfies(request.sdk, release.engines.sdk) ||
         !semver.satisfies(request.cherry, release.engines.cherry)
       )
         throw new Error('Incompatible release')
-      const pkg = await download(release.assetUrl, release.length, signal, { progress: options.progress })
-      const signature = await download(release.assetUrl + '.jws', maxSignatureBytes, signal)
-      if (!pkg || !signature) throw new Error('Missing release assets')
-      return this.withVerified(pluginId, version, { bytes: pkg.raw, signature: signature.raw }, (verified) => {
+      const pkg = await download(release.assetUrl, release.tarballLength, signal, { progress: options.progress })
+      if (!pkg) throw new Error('Missing npm package')
+      const bytes = unpackNpm(pkg.raw, release)
+      return this.withVerified(pluginId, version, { bytes }, (verified) => {
         signal.throwIfAborted()
         return verified
       })
@@ -190,7 +181,7 @@ export class OfficialPluginClient {
       const cached = await readCheckpoint()
       if (!cached) throw new Error('Missing catalog')
       const request = { ...this.host, pluginId, version }
-      const archive = await verifyOfficialRelease({ ...payload, keys: this.keys, catalog: cached.raw, request })
+      const archive = await verifyOfficialRelease({ ...payload, key: this.key, catalog: cached.raw, request })
       this.stop.signal.throwIfAborted()
       return commit({ ...payload, archive, release: archive.release })
     })
