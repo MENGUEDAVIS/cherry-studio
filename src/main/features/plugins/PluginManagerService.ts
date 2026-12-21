@@ -1306,7 +1306,7 @@ export class PluginManagerService extends BaseService {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
 
-    if (existing.source === 'official') await this.activation?.remove(pluginId)
+    if (existing.source === 'official') await this.activation?.disable(pluginId)
     for (const [key, preview] of this.officialPreviews)
       if (preview.pkg.release.pluginId === pluginId) this.officialPreviews.delete(key)
     await application
@@ -1314,6 +1314,7 @@ export class PluginManagerService extends BaseService {
       .removePluginServers(pluginId, () =>
         skillService.removePluginSkills(pluginId, (skills) => this.commitUninstall(pluginId, skills))
       )
+    if (existing.source === 'official') this.activation?.forgetUninstalled(pluginId)
     this.verifiedUiPackages.delete(pluginId)
     this.metadataCache.delete(pluginId)
 

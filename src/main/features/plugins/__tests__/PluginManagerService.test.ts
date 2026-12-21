@@ -398,6 +398,8 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(prepare).not.toHaveBeenCalled()
       expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
       await expect(manager.setEnabled(id, true)).rejects.toThrow('window health failed')
+      await manager.setEnabled(id, false)
+      await expect(manager.setEnabled(id, true)).rejects.toThrow(/restart/i)
       expect(prepare).toHaveBeenCalledOnce()
       expect(pluginInstallationService.getById(id)).toMatchObject({
         digest: preview.digest,
@@ -407,6 +409,53 @@ describe('PluginManagerService (SQLite integration)', () => {
     } finally {
       await manager._doStop()
     }
+  })
+
+  it('retains a deferred trial when uninstall rolls back', async () => {
+    const { id, restart } = await approvedUpdate(false)
+    const versions: string[] = []
+    await restart(async (pkg) => {
+      versions.push(pkg.release.version)
+      return { publish: vi.fn(), dispose: async () => {} }
+    })
+    try {
+      vi.spyOn(pluginInstallationService, 'deleteByIdTx').mockImplementationOnce(() => {
+        throw new Error('write failed')
+      })
+      await expect(manager.uninstall(id)).rejects.toThrow()
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await manager.setEnabled(id, true)
+      expect(versions).toEqual(['1.1.0'])
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('waits for all official registration drains before reporting a failed shutdown', async () => {
+    const other = 'cherry.other'
+    const { client, id } = await officialFixture(other)
+    const draining = createDeferred<void>()
+    const started = createDeferred<void>()
+    manager.configureOfficialPlugins(client(), async (pkg) => ({
+      publish: vi.fn(),
+      dispose: async () => {
+        if (pkg.release.pluginId === id) throw new Error('busy')
+        started.resolve()
+        await draining.promise
+      }
+    }))
+    await manager.refreshOfficialCatalog()
+    for (const pluginId of [id, other]) {
+      const preview = await manager.previewOfficialInstall(pluginId, '1.0.0', 'first')
+      await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+      await manager.setEnabled(pluginId, true)
+    }
+    const stopped = manager._doStop().catch((error) => error)
+    await started.promise
+    const early = await Promise.race([stopped, new Promise((resolve) => setImmediate(resolve))])
+    draining.resolve()
+    expect(await stopped).toBeInstanceOf(Error)
+    expect(early).toBeUndefined()
   })
 
   it('recovers an interrupted private trial offline using the committed base only', async () => {

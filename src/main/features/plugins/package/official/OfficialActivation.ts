@@ -66,6 +66,7 @@ export class OfficialActivation {
   private readonly stopSignal = new AbortController()
   private readonly live = new Map<string, PreparedOfficialPlugin>()
   private readonly deferred = new Map<string, Pending>()
+  private readonly restartRequired = new Set<string>()
   private readonly faulted = new Set<string>()
   private readonly generations = new Map<string, number>()
 
@@ -75,11 +76,12 @@ export class OfficialActivation {
   ) {}
 
   state(id: string) {
-    const runtimeState = this.faulted.has(id)
-      ? ('faulted' as const)
-      : this.live.has(id)
-        ? ('active' as const)
-        : ('dormant' as const)
+    const runtimeState =
+      this.faulted.has(id) || this.restartRequired.has(id)
+        ? ('faulted' as const)
+        : this.live.has(id)
+          ? ('active' as const)
+          : ('dormant' as const)
     return { runtimeState, generation: this.generations.get(id) ?? 0 }
   }
 
@@ -132,15 +134,18 @@ export class OfficialActivation {
       if (!this.live.has(id)) throw new Error('Installed release unavailable')
       return row
     }
+    if (this.restartRequired.has(id)) throw new Error('Restart required after failed plugin trial')
     const change = this.deferred.get(id)
     if (change) {
       await writePending(id, { ...change, phase: 'trial' })
       this.deferred.delete(id)
     }
+    let enteredTrial = false
     let prepared: PreparedOfficialPlugin | undefined
     let committed: PluginInstallationRow | undefined
     try {
       const verified = await this.inspect(row, change, (pkg) => pkg)
+      enteredTrial = !!change
       prepared = await this.prepare(verified, this.stopSignal.signal)
       // Health checks may overlap revocation or local tampering. Re-read before publishing.
       committed = await this.inspect(row, change, (pkg) =>
@@ -171,6 +176,8 @@ export class OfficialActivation {
       return committed
     } catch (error) {
       this.faulted.add(id)
+      // Native code may already have run. Disabling the plugin cannot make loading the base version safe.
+      if (enteredTrial && !committed) this.restartRequired.add(id)
       if (prepared) {
         this.live.set(id, prepared)
         await this.disable(id)
@@ -193,8 +200,7 @@ export class OfficialActivation {
     this.faulted.delete(id)
   }
 
-  async remove(id: string) {
-    await this.disable(id)
+  forgetUninstalled(id: string) {
     this.deferred.delete(id)
   }
 
@@ -203,6 +209,12 @@ export class OfficialActivation {
   }
 
   async stop() {
-    await Promise.all([...this.live.keys()].map((id) => this.disable(id)))
+    const results = await Promise.allSettled([...this.live.keys()].map((id) => this.disable(id)))
+    const failures = results.filter((result) => result.status === 'rejected')
+    if (failures.length)
+      throw new AggregateError(
+        failures.map((result) => result.reason),
+        'Official plugin shutdown failed'
+      )
   }
 }
