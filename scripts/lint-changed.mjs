@@ -12,6 +12,14 @@ const LINT_EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '
 // macOS ARG_MAX is 1 MiB, so every oxlint invocation stays comfortably below it.
 const MAX_BATCH_BYTES = 256 * 1024
 
+function isFile(file) {
+  try {
+    return statSync(file).isFile()
+  } catch {
+    return false
+  }
+}
+
 function hasExactCase(directory, file) {
   for (const part of file.split('/')) {
     const name = part.normalize()
@@ -21,23 +29,22 @@ function hasExactCase(directory, file) {
   return true
 }
 
-function isFile(root, file, checkCase) {
-  try {
-    return statSync(join(root, file)).isFile() && (!checkCase || hasExactCase(root, file))
-  } catch {
-    return false
-  }
+// A deleted spelling can still resolve after a case-only rename on a case-insensitive filesystem.
+function dedupeCaseVariants(repositoryRoot, files) {
+  const byCase = Map.groupBy(files, (file) => file.normalize().toLowerCase())
+  return [...byCase.values()].flatMap((group) =>
+    group.length > 1 ? group.filter((file) => hasExactCase(repositoryRoot, file)) : group
+  )
 }
 
 export function collectLintTargets(scope) {
   const { repositoryRoot, paths } = scope
-  const changed = [...new Set([...paths.committed, ...paths.staged, ...paths.unstaged, ...paths.untracked])]
-  // A deleted spelling can still resolve after a case-only rename on a case-insensitive filesystem.
-  const byCase = Map.groupBy(changed, (file) => file.normalize().toLowerCase())
-  return [...byCase.values()]
-    .flatMap((files) =>
-      files.filter((file) => LINT_EXTENSIONS.has(extname(file)) && isFile(repositoryRoot, file, files.length > 1))
-    )
+  const changed = dedupeCaseVariants(repositoryRoot, [
+    ...new Set([...paths.committed, ...paths.staged, ...paths.unstaged, ...paths.untracked])
+  ])
+  return changed
+    .filter((file) => LINT_EXTENSIONS.has(extname(file).toLowerCase()))
+    .filter((file) => isFile(join(repositoryRoot, file)))
     .sort()
 }
 
