@@ -7,7 +7,7 @@ export fixture
 trap 'rm -rf "$fixture"' EXIT
 export GIT_CONFIG_GLOBAL="$fixture/config" GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.org GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.org
-git init -q --bare -b main "$fixture/remote"
+git init -q --bare --object-format=sha256 -b main "$fixture/remote"
 git config --file "$fixture/config" url."$fixture/remote".insteadOf https://github.com/CherryHQ/cherry-studio-plugins.git
 mkdir "$fixture/bin"
 export REAL_NPM

@@ -39,7 +39,8 @@ publish_schemas() {
     echo "A branch shadows $schema_tag" >&2
     exit 1
   fi
-  git init -q -b main "$snapshot"
+  # Negotiate the remote object format even during bootstrap of an empty repository.
+  git clone -q --no-checkout --no-tags --depth=1 "$remote" "$snapshot"
   git -C "$snapshot" config user.name 'github-actions[bot]'
   git -C "$snapshot" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
   if [[ -z $refs ]]; then
