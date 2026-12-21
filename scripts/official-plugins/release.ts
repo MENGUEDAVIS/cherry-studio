@@ -22,6 +22,7 @@ import {
   verifyCatalog
 } from '../../src/main/features/plugins/package/official/trust'
 import { readRegularFile } from './package'
+import { releaseTarget } from './target'
 
 function required(name: string) {
   const value = process.env[name]
@@ -65,6 +66,7 @@ function packageRelease(path: string, sourceSha: string, create: boolean): Relea
   const bytes = readRegularFile(path, maxArchiveBytes)
   const archive = inspectOfficialArchive(bytes)
   const { manifest, sha256, fileName } = archive
+  if (process.env.PLUGIN_ID !== undefined) releaseTarget(required('PLUGIN_ID')).check(archive.inventory)
   if (basename(path) !== fileName) throw new Error('Unexpected release filename')
   const tarball = join(dirname(path), 'package.tgz')
   const target = { pluginId: manifest.pluginId, version: manifest.version, sourceSha }
@@ -146,6 +148,9 @@ async function updateCatalog(action: string, previous: string, out: string, args
 
 async function run([command, ...args]: string[]) {
   const [first, second, ...rest] = args
+  if (command === 'sequence' && args.length === 1) {
+    return (await readCatalogCheckpoint(readRegularFile(first, maxCatalogBytes), publicKey())).sequence
+  }
   if ((command === 'pack' || command === 'check') && args.length === 2) {
     const release = packageRelease(first, second, command === 'pack')
     return { name: npmPackage(release), ...release }
@@ -154,7 +159,7 @@ async function run([command, ...args]: string[]) {
     return updateCatalog(command, first, second, rest)
   }
   throw new Error(
-    'Expected pack|check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
+    'Expected sequence <catalog>, pack|check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
   )
 }
 
