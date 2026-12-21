@@ -40,7 +40,7 @@ import {
   isPathWithinAnyRoot,
   type PackageDigest
 } from './package/containment'
-import { contentDigest, officialRoot, readPayload, stagePayload } from './package/official/installed'
+import { officialRoot, readPayload, stagePayload } from './package/official/installed'
 import type { DownloadOptions, OfficialPluginClient, VerifiedPackage } from './package/official/OfficialPluginClient'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
 import { type FetchedPluginSource, fetchPluginArchiveBuffer, fetchPluginSource } from './package/sourceFetcher'
@@ -472,7 +472,7 @@ export class PluginManagerService extends BaseService {
       previewId,
       pluginId,
       version,
-      digest: contentDigest(pkg),
+      digest: pkg.release.sha256,
       capabilityDigest: pkg.release.capabilityDigest,
       hostAccess: [...pkg.archive.manifest.extension.hostAccess]
     }
@@ -502,14 +502,14 @@ export class PluginManagerService extends BaseService {
         (await this.pathExists(path.join(officialRoot(pluginId), 'pending.json')))
       )
         throw new Error('Plugin identity already occupied')
-      const digest = contentDigest(pkg)
+      const digest = pkg.release.sha256
       const dir = await stagePayload(pkg)
       let saved: PluginInstallationRow
       try {
         const staged = await readPayload(pluginId, digest)
         saved = await this.officialClient().withVerified(pluginId, version, staged, (verified) => {
           this.assertAcceptingChanges()
-          if (contentDigest(verified) !== digest || preview.expires <= Date.now())
+          if (verified.release.sha256 !== digest || preview.expires <= Date.now())
             throw new Error('Stale official preview')
           return application.get('DbService').withWriteTx((tx) => {
             if (
@@ -1050,7 +1050,7 @@ export class PluginManagerService extends BaseService {
       if (existing.source === 'official' && enabled) {
         const payload = await readPayload(pluginId, existing.digest)
         await this.officialClient().withVerified(pluginId, existing.version ?? '', payload, (verified) => {
-          if (contentDigest(verified) !== existing.digest) throw new Error('Invalid installed content')
+          if (verified.release.sha256 !== existing.digest) throw new Error('Invalid installed content')
         })
       }
       const nextState = enabled ? 'installed-enabled' : 'installed-disabled'

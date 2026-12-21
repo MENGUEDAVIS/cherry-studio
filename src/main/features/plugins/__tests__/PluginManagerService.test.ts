@@ -245,6 +245,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect((await manager.getCatalogItem(id))?.diagnostics).toEqual([])
     await manager.setEnabled(id, false)
     const root = application.getPath('feature.plugins.packages', id)
+    expect(fs.readdirSync(path.join(root, preview.digest))).toEqual(['package.cherry'])
     fs.appendFileSync(path.join(root, preview.digest, 'package.cherry'), 'tampered')
     await expect(manager.setEnabled(id, true)).rejects.toThrow('length')
     expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
