@@ -1,39 +1,14 @@
 import { parse, tokTypes } from 'acorn'
 
+import { allowedImports, type PluginSide } from '@cherrystudio/plugin-sdk/build'
+
 import { compilePluginFactory, type LinkedPluginModule } from '../../../../../shared/utils/officialPluginModule'
 import { namespace } from './contracts'
 import type { parseOfficialManifest } from './manifest'
 
-const shared = ['@cherrystudio/plugin-sdk', '@cherrystudio/plugin-sdk/api']
-const hostImports = {
-  server: [
-    ...shared,
-    '@cherrystudio/plugin-sdk/server',
-    '@cherrystudio/plugin-sdk/server/agent',
-    'node:child_process',
-    'node:crypto',
-    'node:fs',
-    'node:fs/promises',
-    'node:path',
-    'node:string_decoder'
-  ],
-  ui: [
-    ...shared,
-    '@cherrystudio/plugin-sdk/ui',
-    '@cherrystudio/plugin-sdk/ui/agent',
-    '@cherrystudio/ui',
-    'react',
-    'react-dom',
-    'react/jsx-runtime'
-  ]
-}
-
-export function allowedImports(side: keyof typeof hostImports) {
-  return new Set(hostImports[side])
-}
-
 /** Link only the flat ESM subset emitted by the builder. Never resolve a path or invoke a global module loader. */
-export function linkPluginEntry(source: string, allowed: ReadonlySet<string>): LinkedPluginModule {
+export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginModule {
+  const allowed = allowedImports(side)
   const imports = new Set<number>()
   const program = parse(source, {
     ecmaVersion: 'latest',
@@ -88,9 +63,9 @@ export function linkOfficialEntries(
   files: Record<string, Uint8Array>
 ) {
   const decode = new TextDecoder('utf-8', { fatal: true })
-  function link(side: keyof typeof hostImports) {
+  function link(side: PluginSide) {
     const path = manifest.extension.native[side]
-    return path ? linkPluginEntry(decode.decode(files[path.slice(2)]), allowedImports(side)) : undefined
+    return path ? linkPluginEntry(decode.decode(files[path.slice(2)]), side) : undefined
   }
   const css = decode.decode(files[namespace + '/ui/styles.css'])
   if (css && !css.startsWith(`@scope ([data-cherry-plugin="${manifest.pluginId}"]) {\n`)) {
