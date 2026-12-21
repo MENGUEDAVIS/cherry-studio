@@ -49,6 +49,8 @@ export default async function checkTrial({ page }) {
   const active = plugins.filter((plugin) => plugin.officialUi)
   expect(active).toHaveLength(1)
   const [{ id, generation }] = active
+  // Detached windows read this preference during i18n initialization.
+  await page.evaluate(() => window.api.preference.set('app.language', 'en-US'))
   const tab = await open('settings', '/app/marketplace/plugins/' + id)
   const routes = [
     await open('pr-review', '/app/plugins/' + id + '/pr-review'),
@@ -141,10 +143,9 @@ async function checkReview({ page, pr, issues, run, restart }) {
   await expect(overview).toBeVisible()
   await expect(description).toBeVisible()
   await capture(issues, 'issues-dark')
-  const locale = await pr.evaluate(() => document.documentElement.lang.toLowerCase())
-  expect(locale).toMatch(/^[a-z]{2}-[a-z]{2}$/)
+  await expect(pr.locator('html')).toHaveAttribute('lang', /^en-us$/i)
   const strings = JSON.parse(
-    await readFile(new URL(`../../plugins/github/src/locales/${locale}.json`, import.meta.url), 'utf8')
+    await readFile(new URL('../../plugins/github/src/locales/en-us.json', import.meta.url), 'utf8')
   )
   await pr.getByRole('tab', { name: strings['inbox.tabs.code'] }).click()
   const added = pr.locator('diffs-container').getByText(/'Preview'/)
