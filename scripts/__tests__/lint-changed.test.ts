@@ -146,6 +146,18 @@ describe.skipIf(process.platform === 'win32')('pnpm lint:changed', () => {
     expect(result.stdout).toBe('lint:changed: 5 file(s) against HEAD~1 in 1 oxlint batch(es)\n')
   })
 
+  it('lints a case-only rename once under the destination path', () => {
+    write('src/widget.ts')
+    commit()
+    git('tag', 'before-rename')
+    git('mv', 'src/widget.ts', 'src/Widget.ts')
+
+    const result = lintChanged('--base', 'before-rename')
+    expect(result.status).toBe(0)
+    expect(recordedArgs(oxlintLog)).toEqual(['--deny-warnings', 'src/Widget.ts'])
+    expect(result.stdout).toBe('lint:changed: 1 file(s) against before-rename in 1 oxlint batch(es)\n')
+  })
+
   it('runs oxlint and pnpm from the repository root when invoked from a subdirectory', () => {
     changeEverySet()
     mkdirSync(path.join(root, 'src'))

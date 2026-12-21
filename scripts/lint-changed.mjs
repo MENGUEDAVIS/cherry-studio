@@ -1,6 +1,6 @@
 /** Lint the files that changed against a Git base instead of the whole repository. */
 import { spawnSync } from 'node:child_process'
-import { statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -12,9 +12,18 @@ const LINT_EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '
 // macOS ARG_MAX is 1 MiB, so every oxlint invocation stays comfortably below it.
 const MAX_BATCH_BYTES = 256 * 1024
 
-function isFile(file) {
+function hasExactCase(directory, file) {
+  for (const part of file.split('/')) {
+    const name = part.normalize()
+    if (!readdirSync(directory).some((entry) => entry.normalize() === name)) return false
+    directory = join(directory, part)
+  }
+  return true
+}
+
+function isFile(root, file, checkCase) {
   try {
-    return statSync(file).isFile()
+    return statSync(join(root, file)).isFile() && (!checkCase || hasExactCase(root, file))
   } catch {
     return false
   }
@@ -23,9 +32,12 @@ function isFile(file) {
 export function collectLintTargets(scope) {
   const { repositoryRoot, paths } = scope
   const changed = [...new Set([...paths.committed, ...paths.staged, ...paths.unstaged, ...paths.untracked])]
-  return changed
-    .filter((file) => LINT_EXTENSIONS.has(extname(file)))
-    .filter((file) => isFile(join(repositoryRoot, file)))
+  // A deleted spelling can still resolve after a case-only rename on a case-insensitive filesystem.
+  const byCase = Map.groupBy(changed, (file) => file.normalize().toLowerCase())
+  return [...byCase.values()]
+    .flatMap((files) =>
+      files.filter((file) => LINT_EXTENSIONS.has(extname(file)) && isFile(repositoryRoot, file, files.length > 1))
+    )
     .sort()
 }
 
