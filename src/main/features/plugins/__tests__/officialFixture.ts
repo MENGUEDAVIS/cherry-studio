@@ -9,9 +9,9 @@ import { vi } from 'vitest'
 
 import { packOfficialArchive } from '../package/official/archive'
 import type { Catalog, Release } from '../package/official/contracts'
-import { npmIntegrity, npmMetadata } from '../package/official/npm'
+import { npmIntegrity } from '../package/official/npm'
 import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
-import { assetUrl, capabilityDigest, catalogUrl, catalogHeader } from '../package/official/trust'
+import { assetUrl, capabilityDigest, catalogUrl, catalogHeader, npmPackage } from '../package/official/trust'
 
 export function npmFixture(metadata: unknown, bytes: Uint8Array, extra: string[] = []) {
   const cwd = mkdtempSync(join(tmpdir(), 'official-npm-'))
@@ -54,7 +54,7 @@ export async function officialFixture() {
     )
     const sourceSha = 'b'.repeat(40)
     const url = assetUrl(archive.manifest)
-    const tarball = npmFixture(npmMetadata({ ...archive.manifest, sourceSha }), archive.bytes)
+    const tarball = npmFixture({ name: npmPackage(archive.manifest), version }, archive.bytes)
     releases.push({
       integrity: npmIntegrity(tarball),
       tarballLength: tarball.length,

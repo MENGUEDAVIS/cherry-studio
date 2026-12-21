@@ -126,7 +126,7 @@ export class OfficialPluginClient {
     return this.policy.runExclusive(async () => {
       const raw = result?.raw ?? previous?.raw
       if (!raw) throw new Error('Missing catalog')
-      const catalog = await verifyCatalog(raw, this.key, previous?.raw)
+      const catalog = await verifyCatalog(raw, this.key, result ? previous?.raw : undefined)
       signal.throwIfAborted()
       if (result) {
         const data = snapshot.parse({ etag: result.etag, signed: raw.toString('utf8') })

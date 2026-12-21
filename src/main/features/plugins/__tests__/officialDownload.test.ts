@@ -6,7 +6,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 
-import { npmIntegrity, npmMetadata, unpackNpm } from '../package/official/npm'
+import { npmIntegrity, unpackNpm } from '../package/official/npm'
 import { npmFixture, officialFixture } from './officialFixture'
 
 async function fixture() {
@@ -51,14 +51,25 @@ it('rejects redirects, oversized responses and altered registry bytes before unp
   await expect(c.download(id, '1.0.0')).rejects.toThrow('integrity')
 })
 
+it('accepts additional npm metadata without requiring publisher-only fields', async () => {
+  const { releases } = await fixture()
+  const [release] = releases
+  const bytes = Buffer.from('payload')
+  const tarball = npmFixture({ name: '@cherrystudio/official-github', version: release.version, license: 'MIT' }, bytes)
+  expect(unpackNpm(tarball, { ...release, integrity: npmIntegrity(tarball), tarballLength: tarball.length })).toEqual(
+    bytes
+  )
+})
+
 it('refuses extra files, duplicate payloads and mismatched package identities even with matching integrity', async () => {
   const { releases } = await fixture()
   const [release] = releases
-  const metadata = npmMetadata(release)
+  const metadata = { name: '@cherrystudio/official-github', version: release.version }
   const bytes = Buffer.from('payload')
   for (const tarball of [
     npmFixture(metadata, bytes, ['index.js']),
     npmFixture(metadata, bytes, ['package.cherry']),
+    npmFixture({ ...metadata, name: '@cherrystudio/official-other' }, bytes),
     npmFixture({ ...metadata, version: '1.0.1' }, bytes)
   ]) {
     expect(() =>
