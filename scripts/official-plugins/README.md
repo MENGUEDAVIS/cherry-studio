@@ -25,7 +25,11 @@ The schema workflow uses only the distribution credential. Use PEM keys for the 
 
 ## Publish a package
 
-Run [Publish official GitHub plugin](../../.github/workflows/plugin-release.yml) on the approved `main` revision with `append`. Set its separate `bootstrap` flag only for the first signed catalog. The build checks the three public schema contracts before signing. A newer plugin version can reuse the same contracts without republishing the examples.
+Run [Publish official plugin](../../.github/workflows/plugin-release.yml) on the approved `main` revision with `append`. Enter the exact `plugin.json` name in `plugin_id` (for example, `cherry.github`). Set its separate `bootstrap` flag only for the first signed catalog. The build checks the three public schema contracts before signing. A newer plugin version can reuse the same contracts without republishing the examples.
+
+To add a plugin, commit one unique `plugins/*/plugin.json` and a sibling `package.json` with a `build` script. The directory name and npm package name can differ from the plugin ID. The script writes the original manifest and finished files to `CHERRY_PLUGIN_OUT_DIR`. It can use any local tool or request a fresh remote build pinned to `GITHUB_SHA`. Keep service integration and source checks in the reviewed package. The build job has no signing or publication credentials.
+
+Replay the unsigned step from the repository root with `node --import tsx scripts/official-plugins/reproduce.ts cherry.github /tmp/unsigned` using a fresh output directory. The workflow runs the package twice in separate output directories and checks for identical archives. The signing and publication jobs independently compare the archived manifest with the selected source before using the package. Never pass a command, directory or artifact URL as the ID.
 
 Protect the distribution repository’s `catalog` branch from deletion and force pushes. Allow only the publisher to update it. Each signed sequence advances with one change to `catalog.json`. If the sequence differs from the number of revisions, stop and investigate the branch history. A revert can restore an older signed file that omits revocations.
 
