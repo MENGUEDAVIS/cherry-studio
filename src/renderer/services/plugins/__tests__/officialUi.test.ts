@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
 import { ipcApi } from '@renderer/ipc'
 
+import { loadOfficialUi } from '../officialUi'
 import { UiPluginRegistry } from '../uiPluginRegistry'
 
 const id = 'cherry.review'
@@ -110,7 +111,16 @@ it('does not execute a stale window response after disable', async () => {
   expect(portals()).toHaveLength(0)
 })
 
-it('fails the trial when the SDK identity or module version is wrong', async () => {
+it('rejects a copy without host SDK identity even when the UI id and version match', () => {
+  const copy = {
+    ...entry,
+    body: `const plugin = ui.defineUiPlugin({id:'cherry.review',version:'1.0.0',setup(){}})
+      return { ...plugin }`
+  }
+  expect(() => loadOfficialUi(ref, copy)).toThrow('Unexpected UI identity')
+})
+
+it('fails the trial when the module version is wrong', async () => {
   const registry = new UiPluginRegistry()
   const request = vi.spyOn(ipcApi, 'request').mockResolvedValueOnce({
     ...payload,
