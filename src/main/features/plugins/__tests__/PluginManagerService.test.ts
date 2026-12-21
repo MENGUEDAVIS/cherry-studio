@@ -268,19 +268,26 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(fs.readFileSync(path.join(workspace, 'work.txt'), 'utf8')).toBe('keep')
   })
 
-  it('rejects a signed entry impersonating a different plugin before registration', async () => {
-    const fixture = await officialFixture({
-      server: `
-      import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
-      export default defineServerPlugin({id:'cherry.other', version:'1.0.0'})
-    `
-    })
+  it.each([
+    {
+      reason: 'a different plugin ID',
+      server: `import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({id:'cherry.other', version:'1.0.0'})`
+    },
+    {
+      reason: 'a copy without host SDK identity',
+      server: `import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        const plugin = defineServerPlugin({id:'cherry.github', version:'1.0.0'})
+        export default { ...plugin }`
+    }
+  ])('rejects a signed entry with $reason before registration', async ({ server }) => {
+    const fixture = await officialFixture({ server })
     const { id } = fixture
     manager.configureOfficialPlugins(fixture.client(), prepareOfficialServer)
     await manager.refreshOfficialCatalog()
     const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
     await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
-    await expect(manager.setEnabled(id, true)).rejects.toThrow('identity')
+    await expect(manager.setEnabled(id, true)).rejects.toThrow('Unexpected server identity')
     expect(registry.getRuntime('cherry.other').runtimeState).toBe('dormant')
     expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
   })
