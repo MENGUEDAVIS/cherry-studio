@@ -578,9 +578,28 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
       await expect(manager.previewOfficialInstall(id, '1.2.0', 'first')).rejects.toThrow('Expired catalog')
       await publish(2)
+      await manager.refreshOfficialCatalog()
+      await manager.setEnabled(id, false)
+      await manager.setEnabled(id, true)
+      expect(versions).toEqual(['1.0.0', '1.0.0'])
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
       await restart(prepare)
-      expect(versions).toEqual(['1.0.0', '1.1.0'])
+      expect(versions).toEqual(['1.0.0', '1.0.0', '1.1.0'])
       expect(pluginInstallationService.getById(id)?.digest).toBe(update.digest)
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('reports a checkpoint preflight failure without consuming the approved update', async () => {
+    const { id, restart } = await approvedUpdate()
+    fs.writeFileSync(application.getPath('feature.plugins.packages', '.official-catalog.json'), 'invalid')
+    const prepare = vi.fn(async () => ({ publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+    await restart(prepare)
+    try {
+      expect(prepare).not.toHaveBeenCalled()
+      expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('faulted')
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
     } finally {
       await manager._doStop()
     }

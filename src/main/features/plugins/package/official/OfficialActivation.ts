@@ -146,17 +146,20 @@ export class OfficialActivation {
       return row
     }
     if (this.restartRequired.has(id)) throw new Error('Restart required after failed plugin trial')
-    const pending = this.deferred.get(id)
-    const change = pending && (await this.client.canStartTrial()) ? pending : undefined
-    if (change) {
-      await writePending(id, { ...change, phase: 'trial' })
-      this.deferred.delete(id)
-    }
+    let change: Pending | undefined
     let enteredTrial = false
     let prepared: PreparedOfficialPlugin | undefined
     let committed: PluginInstallationRow | undefined
     try {
+      const pending = this.deferred.get(id)
+      if (pending && (await this.client.canStartTrial())) {
+        await writePending(id, { ...pending, phase: 'trial' })
+        change = pending
+        this.deferred.delete(id)
+      }
       const verified = await this.inspect(row, change, (pkg) => pkg)
+      // Once the base can execute, only a new process may retry the on-disk candidate.
+      if (pending && !change) this.deferred.delete(id)
       const generation = (this.generations.get(id) ?? 0) + 1
       this.generations.set(id, generation)
       enteredTrial = !!change
