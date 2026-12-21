@@ -18,14 +18,24 @@ import {
   readOfficialArchive,
   maxArchiveBytes,
   maxArchiveEntries,
-  packOfficialArchive
+  packOfficialArchive,
+  sha256
 } from '../../src/main/features/plugins/package/official/archive'
 import { linkOfficialEntries } from '../../src/main/features/plugins/package/official/link'
 
-export function inspectReleaseArchive(bytes: Uint8Array, sha256?: string) {
-  const { archive, files } = readOfficialArchive(bytes, { sha256 })
+export function inspectReleaseArchive(bytes: Uint8Array, expectedSha256?: string) {
+  const { archive, files } = readOfficialArchive(bytes, { sha256: expectedSha256 })
   linkOfficialEntries(archive.manifest, files)
-  return archive
+  const { pluginId, version } = archive.manifest
+  const fileName = `${pluginId}-${version}.cherry`
+  if (Buffer.byteLength(fileName) > 255) throw new Error('Package filename too long')
+  const inventory = Object.keys(files)
+    .sort()
+    .map((path) => {
+      const data = files[path]
+      return { path, length: data.byteLength, sha256: sha256(data) }
+    })
+  return { ...archive, fileName, inventory }
 }
 
 export function readRegularFile(path: string, limit: number) {

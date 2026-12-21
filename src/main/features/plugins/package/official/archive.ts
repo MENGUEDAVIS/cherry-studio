@@ -12,7 +12,7 @@ const manifestPath = 'plugin.json'
 const resource = /^(?:assets\/[\w-]+\.svg|locales\/[\w-]+\.json|apps\/[\w-]+\.html)$/
 const devices = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\./i
 
-function sha256(bytes: Uint8Array) {
+export function sha256(bytes: Uint8Array) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
@@ -39,7 +39,7 @@ function entryGuard() {
   }
 }
 
-function describe(files: ReadonlyMap<string, Uint8Array>, target?: PluginTarget) {
+function validateFiles(files: ReadonlyMap<string, Uint8Array>, target?: PluginTarget) {
   const raw = files.get(manifestPath)
   if (!raw) throw new Error('Missing plugin.json')
   const manifest = parseOfficialManifest(raw, target)
@@ -48,19 +48,13 @@ function describe(files: ReadonlyMap<string, Uint8Array>, target?: PluginTarget)
   for (const path of entries) {
     if (!files.has(path)) throw new Error(`Missing declared entry: ${path}`)
   }
-  const inventory = Array.from(files.keys())
-    .sort()
-    .map((path) => {
-      const data = files.get(path)!
-      if (path.endsWith('.mjs') && !entries.has(path)) throw new Error(`Undeclared entry: ${path}`)
-      if (path.endsWith('.css') && !native.ui) throw new Error('Styles require a UI entry')
-      if (data.includes(0)) throw new Error('Binary payload is not supported')
-      new TextDecoder('utf-8', { fatal: true }).decode(data)
-      return { path, length: data.byteLength, sha256: sha256(data) }
-    })
-  const fileName = `${manifest.pluginId}-${manifest.version}.cherry`
-  if (Buffer.byteLength(fileName) > 255) throw new Error('Package filename too long')
-  return { manifest, inventory, fileName }
+  for (const [path, data] of files) {
+    if (path.endsWith('.mjs') && !entries.has(path)) throw new Error(`Undeclared entry: ${path}`)
+    if (path.endsWith('.css') && !native.ui) throw new Error('Styles require a UI entry')
+    if (data.includes(0)) throw new Error('Binary payload is not supported')
+    new TextDecoder('utf-8', { fatal: true }).decode(data)
+  }
+  return manifest
 }
 
 function encode(files: ReadonlyMap<string, Uint8Array>) {
@@ -82,9 +76,9 @@ function encode(files: ReadonlyMap<string, Uint8Array>) {
 export function packOfficialArchive(files: ReadonlyMap<string, Uint8Array>) {
   const guard = entryGuard()
   for (const [path, data] of files) guard(path, data.byteLength)
-  const description = describe(files)
+  const manifest = validateFiles(files)
   const bytes = encode(files)
-  return { ...description, bytes, sha256: sha256(bytes) }
+  return { manifest, bytes, sha256: sha256(bytes) }
 }
 
 /** Structural verification only. Callers must separately authenticate the expected digest. */
@@ -107,5 +101,5 @@ export function readOfficialArchive(bytes: Uint8Array, options: { sha256?: strin
   const files = new Map(Object.entries(unpacked))
   // Re-encoding rejects hidden entries, alternate modes (including links), header disagreement and CRC changes.
   if (Buffer.compare(encode(files), bytes) !== 0) throw new Error('Non-canonical archive')
-  return { archive: { ...describe(files, options.target), sha256: digest }, files: unpacked }
+  return { archive: { manifest: validateFiles(files, options.target), sha256: digest }, files: unpacked }
 }

@@ -36,35 +36,25 @@ const files = new Map([
 const hash = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
 
 describe('official package payload', () => {
-  it('round-trips original bytes, canonical inventory and identity independently of insertion order', () => {
+  it('round-trips original bytes and identity independently of insertion order', () => {
     const first = packOfficialArchive(files)
     const second = packOfficialArchive(new Map([...files].reverse()))
     expect(Buffer.compare(first.bytes, second.bytes)).toBe(0)
     const read = inspectOfficialArchive(first.bytes, { sha256: hash(first.bytes) })
-    expect(read.fileName).toBe('cherry.example-1.2.3.cherry')
+    expect(read.manifest).toMatchObject({ pluginId: 'cherry.example', version: '1.2.3' })
     const extracted = unzipSync(first.bytes)
-    expect(read.inventory).toEqual(
-      [ui, prefix + 'locales/en-us.json', 'plugin.json'].sort().map((path) => {
-        const bytes = files.get(path)!
-        expect(Buffer.from(extracted[path])).toEqual(bytes)
-        return { path, length: bytes.length, sha256: hash(bytes) }
-      })
-    )
-    expect(read.inventory).toEqual(first.inventory)
+    for (const [path, bytes] of files) expect(Buffer.from(extracted[path])).toEqual(bytes)
     expect(() => inspectOfficialArchive(first.bytes, { target: { sdk: '2.0.0', cherry: '2.1.0' } })).toThrow(
       'compatibility'
     )
   })
 
-  it('bounds the archive filename on a 255-byte filesystem', () => {
-    function pack(length: number) {
-      const version = '1.2.3-'.padEnd(length - 'cherry.example-.cherry'.length, 'a')
-      return packOfficialArchive(
-        new Map(files).set('plugin.json', Buffer.from(manifest.toString().replace('1.2.3', version)))
-      )
-    }
-    expect(pack(255).fileName).toHaveLength(255)
-    expect(() => pack(256)).toThrow('filename too long')
+  it('accepts a valid manifest even if its derived release filename would exceed 255 bytes', () => {
+    const version = '1.2.3-'.padEnd(256 - 'cherry.example-.cherry'.length, 'a')
+    const archive = packOfficialArchive(
+      new Map(files).set('plugin.json', Buffer.from(manifest.toString().replace('1.2.3', version)))
+    )
+    expect(inspectOfficialArchive(archive.bytes).manifest.version).toBe(version)
   })
 
   it('binds a trusted digest even when a replacement ZIP is internally consistent', () => {

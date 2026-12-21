@@ -49,7 +49,7 @@ function fixture(source = 'throw new Error("never import"); export default {}') 
       ...['server', 'ui'].map((side) => [`com.cherryai.studio/${side}/index.mjs`, Buffer.from(source)] as const)
     ])
   )
-  const path = join(dir, archive.fileName)
+  const path = join(dir, `${archive.manifest.pluginId}-${archive.manifest.version}.cherry`)
   writeFileSync(path, archive.bytes)
   return { archive, path, out: join(dir, 'catalog.json') }
 }
