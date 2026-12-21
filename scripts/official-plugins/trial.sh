@@ -72,7 +72,9 @@ cat > "$run/start" <<'SH'
 #!/usr/bin/env bash
 set -eu
 run=$(cd "$(dirname "$0")" && pwd)
-exec env -u ELECTRON_RUN_AS_NODE HOME="$run/profile" "$run/PluginTrial.app/Contents/MacOS/PluginTrial" \
+# Keep shell initialization inside the disposable home, including the login shell used by gh.
+exec env -i HOME="$run/profile" SHELL=/bin/zsh ZDOTDIR="$run/profile" PATH="$PATH" USER="$USER" \
+  "$run/PluginTrial.app/Contents/MacOS/PluginTrial" \
   --user-data-dir="$run/profile" --remote-debugging-address=127.0.0.1 "$@"
 SH
 chmod +x "$run/start"
