@@ -13,6 +13,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
+import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
@@ -273,6 +274,57 @@ describe('PluginManagerService (SQLite integration)', () => {
     )
     expect(pluginInstallationService.getById(id)).toBeNull()
     expect(fs.existsSync(path.join(application.getPath('feature.plugins.packages', id), revoked.digest))).toBe(false)
+  })
+
+  it.each(['skill', 'mcp'])('rejects unlinked legacy %s ownership before claiming an official ID', async (kind) => {
+    const { id, confirm } = await officialInstall()
+    if (kind === 'skill') {
+      await dbh.db
+        .insert(agentGlobalSkillTable)
+        .values({ name: 'legacy', folderName: 'legacy', source: 'plugin', sourcePluginId: id, contentHash: 'original' })
+    } else {
+      await dbh.db.insert(mcpServerTable).values({
+        name: 'legacy',
+        type: 'stdio',
+        command: 'node',
+        sourcePluginId: id,
+        isActive: true,
+        installSource: 'plugin'
+      })
+    }
+    await expect(confirm()).rejects.toThrow('occupied')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(
+      kind === 'skill' ? agentGlobalSkillService.listBySourcePluginId(id) : mcpServerService.listBySourcePluginId(id)
+    ).toHaveLength(1)
+  })
+
+  it('preserves an orphaned update descriptor without inheriting its approval', async () => {
+    const { id, confirm, preview } = await officialInstall()
+    const root = application.getPath('feature.plugins.packages', id)
+    const pending = JSON.stringify({
+      base: preview.digest,
+      candidate: 'b'.repeat(64),
+      version: '1.1.0',
+      grant: preview.capabilityDigest,
+      phase: 'approved'
+    })
+    writeFile(root, 'pending.json', pending)
+    await expect(confirm()).rejects.toThrow('occupied')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.readFileSync(path.join(root, 'pending.json'), 'utf8')).toEqual(pending)
+  })
+
+  it('refuses to claim an identity if its private directory cannot be inspected', async () => {
+    const { id, confirm } = await officialInstall()
+    const directory = application.getPath('feature.plugins.data', id)
+    const lstat = fs.promises.lstat
+    vi.spyOn(fs.promises, 'lstat').mockImplementation(async (...args: Parameters<typeof lstat>) => {
+      if (args[0] === directory) throw Object.assign(new Error('Access denied'), { code: 'EACCES' })
+      return lstat(...args)
+    })
+    await expect(confirm()).rejects.toThrow('Access denied')
+    expect(pluginInstallationService.getById(id)).toBeNull()
   })
 
   it('blocks reserved names on direct import and refuses to inherit orphan storage', async () => {

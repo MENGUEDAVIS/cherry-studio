@@ -40,7 +40,7 @@ import {
   isPathWithinAnyRoot,
   type PackageDigest
 } from './package/containment'
-import { contentDigest, readPayload, stagePayload } from './package/official/installed'
+import { contentDigest, officialRoot, readPayload, stagePayload } from './package/official/installed'
 import type { DownloadOptions, OfficialPluginClient, VerifiedPackage } from './package/official/OfficialPluginClient'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
 import { type FetchedPluginSource, fetchPluginArchiveBuffer, fetchPluginSource } from './package/sourceFetcher'
@@ -498,7 +498,8 @@ export class PluginManagerService extends BaseService {
       if (
         pluginInstallationService.getById(pluginId) ||
         findBuiltin(pluginId) ||
-        (await this.pathExists(application.getPath('feature.plugins.data', pluginId)))
+        (await this.pathExists(application.getPath('feature.plugins.data', pluginId))) ||
+        (await this.pathExists(path.join(officialRoot(pluginId), 'pending.json')))
       )
         throw new Error('Plugin identity already occupied')
       const digest = contentDigest(pkg)
@@ -514,7 +515,9 @@ export class PluginManagerService extends BaseService {
             if (
               pluginInstallationService.getByIdTx(tx, pluginId) ||
               pluginStorageService.hasStorageTx(tx, pluginId) ||
-              pluginComponentService.listByPluginTx(tx, pluginId).length
+              pluginComponentService.listByPluginTx(tx, pluginId).length ||
+              agentGlobalSkillService.listBySourcePluginIdTx(tx, pluginId).length ||
+              mcpServerService.listBySourcePluginIdTx(tx, pluginId).length
             )
               throw new Error('Plugin identity already occupied')
             return pluginInstallationService.upsertTx(tx, {
@@ -1664,8 +1667,9 @@ export class PluginManagerService extends BaseService {
     try {
       await fs.promises.lstat(targetPath)
       return true
-    } catch {
-      return false
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+      throw error
     }
   }
 

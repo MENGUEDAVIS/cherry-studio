@@ -134,12 +134,16 @@ export class AgentGlobalSkillService {
   }
 
   listBySourcePluginId(sourcePluginId: string): InstalledSkill[] {
-    const targetIds = pluginComponentService.listByPluginAndKind(sourcePluginId, 'skill').map((c) => c.targetId)
+    return this.listBySourcePluginIdTx(this.db, sourcePluginId)
+  }
+
+  listBySourcePluginIdTx(tx: DbOrTx, sourcePluginId: string): InstalledSkill[] {
+    const targetIds = pluginComponentService.listByPluginAndKindTx(tx, sourcePluginId, 'skill').map((c) => c.targetId)
     const predicate =
       targetIds.length > 0
         ? or(inArray(agentGlobalSkillTable.id, targetIds), eq(agentGlobalSkillTable.sourcePluginId, sourcePluginId))
         : eq(agentGlobalSkillTable.sourcePluginId, sourcePluginId)
-    const rows = this.selectWithComponent(this.db).where(predicate).orderBy(asc(agentGlobalSkillTable.createdAt)).all()
+    const rows = this.selectWithComponent(tx).where(predicate).orderBy(asc(agentGlobalSkillTable.createdAt)).all()
     return rows.map((row) => this.rowToInstalledSkill(row.skill, row.component, row.installation))
   }
 
