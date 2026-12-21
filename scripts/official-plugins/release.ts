@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { FlattenedSign } from 'jose'
 import semver from 'semver'
 
-import { inspectOfficialArchive, maxArchiveBytes } from '../../src/main/features/plugins/package/official/archive'
+import { maxArchiveBytes } from '../../src/main/features/plugins/package/official/archive'
 import type { Catalog, Release } from '../../src/main/features/plugins/package/official/contracts'
 import { npmIntegrity, readNpmTarball } from '../../src/main/features/plugins/package/official/npm'
 import {
@@ -21,7 +21,7 @@ import {
   npmPackage,
   verifyCatalog
 } from '../../src/main/features/plugins/package/official/trust'
-import { readRegularFile } from './package'
+import { inspectReleaseArchive, readRegularFile } from './package'
 import { releaseTarget } from './target'
 
 function required(name: string) {
@@ -64,7 +64,7 @@ function pack(bytes: Buffer, metadata: object) {
 function packageRelease(path: string, sourceSha: string, create: boolean): Release {
   if (!/^[0-9a-f]{40}$/.test(sourceSha)) throw new Error('Expected full source commit SHA')
   const bytes = readRegularFile(path, maxArchiveBytes)
-  const archive = inspectOfficialArchive(bytes)
+  const archive = inspectReleaseArchive(bytes)
   const { manifest, sha256, fileName } = archive
   if (process.env.PLUGIN_ID !== undefined) releaseTarget(required('PLUGIN_ID')).check(archive.inventory)
   if (basename(path) !== fileName) throw new Error('Unexpected release filename')

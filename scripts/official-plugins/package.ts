@@ -15,11 +15,18 @@ import {
 import { join, resolve } from 'node:path'
 
 import {
-  inspectOfficialArchive,
+  readOfficialArchive,
   maxArchiveBytes,
   maxArchiveEntries,
   packOfficialArchive
 } from '../../src/main/features/plugins/package/official/archive'
+import { linkOfficialEntries } from '../../src/main/features/plugins/package/official/link'
+
+export function inspectReleaseArchive(bytes: Uint8Array, sha256?: string) {
+  const { archive, files } = readOfficialArchive(bytes, { sha256 })
+  linkOfficialEntries(archive.manifest, files)
+  return archive
+}
 
 export function readRegularFile(path: string, limit: number) {
   const file = lstatSync(path)
@@ -67,7 +74,7 @@ export function packageDirectory(root: string, output: string) {
     throw new Error('Expected a package directory without links')
   visit(build, '', 0)
   const packed = packOfficialArchive(files)
-  const inspected = inspectOfficialArchive(packed.bytes, { sha256: packed.sha256 })
+  const inspected = inspectReleaseArchive(packed.bytes, packed.sha256)
   mkdirSync(output, { recursive: true })
   const path = join(output, inspected.fileName)
   const staging = mkdtempSync(join(output, '.pack-'))
@@ -83,6 +90,6 @@ export function packageDirectory(root: string, output: string) {
 }
 
 export function verifyPackage(path: string, sha256?: string) {
-  const result = inspectOfficialArchive(readRegularFile(path, maxArchiveBytes), { sha256 })
+  const result = inspectReleaseArchive(readRegularFile(path, maxArchiveBytes), sha256)
   return { fileName: result.fileName, sha256: result.sha256, inventory: result.inventory }
 }

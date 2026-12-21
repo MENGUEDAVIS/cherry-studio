@@ -16,6 +16,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { packOfficialArchive } from '../../src/main/features/plugins/package/official/archive'
 import { packageDirectory, verifyPackage } from './package'
 import { generateSchemas } from './schemas'
 
@@ -34,11 +35,53 @@ function fixture() {
   mkdirSync(join(root, 'server'))
   writeFileSync(join(build, 'plugin.json'), generateSchemas().get('examples/github.json')!)
   for (const part of ['server', 'ui'])
-    writeFileSync(join(root, part, 'index.mjs'), 'throw new Error("unexpected module execution")')
+    writeFileSync(join(root, part, 'index.mjs'), 'throw new Error("unexpected module execution"); export default {}')
   return { build, out, root }
 }
 
 describe('package directory', () => {
+  it('packs a finished UI without CSS, package.json or source code and never executes it', () => {
+    const { build, out, root } = fixture()
+    rmSync(join(root, 'server'), { recursive: true })
+    writeFileSync(join(build, 'plugin.json'), generateSchemas().get('examples/minimal.json')!)
+    const packed = packageDirectory(build, out)
+    expect(verifyPackage(packed.path).inventory.map((item) => item.path)).toEqual([
+      'com.cherryai.studio/ui/index.mjs',
+      'plugin.json'
+    ])
+  })
+
+  it.each([
+    ['import fs from "node:fs"; export default fs', 'Unexpected external import'],
+    ['export default import("./lazy.mjs")', 'Unexpected dynamic import'],
+    ['const x = 1; export {x}', 'Missing default plugin export']
+  ])('rejects incompatible UI modules at both package boundaries (%s)', (source, reason) => {
+    const { build, out, root } = fixture()
+    writeFileSync(join(root, 'ui/index.mjs'), source)
+    expect(() => packageDirectory(build, out)).toThrow(reason)
+    expect(existsSync(out)).toBe(false)
+
+    // Independently produced archives still need the same link checks.
+    const archive = packOfficialArchive(
+      new Map(
+        ['plugin.json', 'com.cherryai.studio/server/index.mjs', 'com.cherryai.studio/ui/index.mjs'].map((name) => [
+          name,
+          readFileSync(join(build, name))
+        ])
+      )
+    )
+    const path = join(build, archive.fileName)
+    writeFileSync(path, archive.bytes)
+    expect(() => verifyPackage(path)).toThrow(reason)
+  })
+
+  it('rejects CSS scoped to another plugin before publishing the archive', () => {
+    const { build, out, root } = fixture()
+    writeFileSync(join(root, 'ui/styles.css'), '@scope ([data-cherry-plugin="cherry.other"]) {\nbutton {}\n}')
+    expect(() => packageDirectory(build, out)).toThrow('Expected scoped plugin CSS')
+    expect(existsSync(out)).toBe(false)
+  })
+
   it('returns a verified inventory, preserves existing releases and rejects a changed digest', () => {
     const { build, out, root } = fixture()
     const packed = packageDirectory(build + '/.', out)

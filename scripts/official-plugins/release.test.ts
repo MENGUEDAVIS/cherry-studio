@@ -40,21 +40,24 @@ async function checkpoint(path: string, value: Catalog) {
   writeFileSync(path, JSON.stringify(signed))
 }
 
-function fixture() {
+function fixture(source = 'throw new Error("never import"); export default {}') {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-release-'))
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
   const archive = packOfficialArchive(
     new Map([
       ['plugin.json', readFileSync('plugins/github/plugin.json')],
-      ...['server', 'ui'].map(
-        (side) => [`com.cherryai.studio/${side}/index.mjs`, Buffer.from('throw new Error("never import")')] as const
-      )
+      ...['server', 'ui'].map((side) => [`com.cherryai.studio/${side}/index.mjs`, Buffer.from(source)] as const)
     ])
   )
   const path = join(dir, archive.fileName)
   writeFileSync(path, archive.bytes)
   return { archive, path, out: join(dir, 'catalog.json') }
 }
+
+it('refuses to pack an independently built module with an unsupported import', () => {
+  const { path } = fixture('import main from "@main/application"; export default main')
+  expect(() => cli(undefined, 'pack', path, sha)).toThrow('Unexpected external import')
+}, 30000)
 
 it('packs an npm tarball and publishes a catalog that the host can renew and revoke', async () => {
   const { archive, path, out } = fixture()

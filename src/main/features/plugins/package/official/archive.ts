@@ -89,6 +89,10 @@ export function packOfficialArchive(files: ReadonlyMap<string, Uint8Array>) {
 
 /** Structural verification only. Callers must separately authenticate the expected digest. */
 export function inspectOfficialArchive(bytes: Uint8Array, options: { sha256?: string; target?: PluginTarget } = {}) {
+  return readOfficialArchive(bytes, options).archive
+}
+
+export function readOfficialArchive(bytes: Uint8Array, options: { sha256?: string; target?: PluginTarget } = {}) {
   if (bytes.length < 22 || bytes.length > maxArchiveBytes) throw new Error('Invalid archive length')
   const digest = sha256(bytes)
   if (options.sha256 !== undefined && digest !== options.sha256) throw new Error('Archive SHA-256 mismatch')
@@ -103,5 +107,5 @@ export function inspectOfficialArchive(bytes: Uint8Array, options: { sha256?: st
   const files = new Map(Object.entries(unpacked))
   // Re-encoding rejects hidden entries, alternate modes (including links), header disagreement and CRC changes.
   if (Buffer.compare(encode(files), bytes) !== 0) throw new Error('Non-canonical archive')
-  return { ...describe(files, options.target), sha256: digest }
+  return { archive: { ...describe(files, options.target), sha256: digest }, files: unpacked }
 }
