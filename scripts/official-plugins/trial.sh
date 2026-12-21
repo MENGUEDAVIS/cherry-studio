@@ -51,7 +51,7 @@ app.setAppLogsPath(path.join(home, 'logs'))
 console.log('Packaged trial', app.getVersion(), home)
 require('./out/main/main.js')
 JS
-pnpm plugin:build plugins/github "$run/build" > "$run/build.log"
+GITHUB_PLUGIN_OUT_DIR="$run/build" pnpm --dir plugins/github run build > "$run/build.log"
 pnpm plugin:pack "$run/build" "$resources/trial" >> "$run/build.log"
 node - "$resources/trial" "$(git rev-parse HEAD)" <<'JS'
 const {generateKeyPairSync}=require('node:crypto')
