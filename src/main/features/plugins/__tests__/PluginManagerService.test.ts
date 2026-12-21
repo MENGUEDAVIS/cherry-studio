@@ -659,7 +659,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         const checkpoint = JSON.parse(fs.readFileSync(file, 'utf8'))
         const signed = JSON.parse(checkpoint.signed)
         signed.signature = Buffer.alloc(64).toString('base64url')
-        fs.writeFileSync(file,JSON.stringify({...checkpoint,signed:JSON.stringify(signed)}))
+        fs.writeFileSync(file, JSON.stringify({ ...checkpoint, signed: JSON.stringify(signed) }))
       } else {
         await publish(
           2,

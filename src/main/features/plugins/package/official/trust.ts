@@ -21,12 +21,16 @@ type Archive = ReturnType<typeof inspectOfficialArchive>
 
 // Changing this pin requires a reviewed host release.
 export function pinnedCatalogKey() {
-  return createPublicKey({ key: Buffer.from('MCowBQYDK2VwAyEAVgLKZ55ZNxeQJaPazl/LMjiWDdGqFjRuUdkBqzEbwV0=', 'base64'), format: 'der', type: 'spki' })
+  return createPublicKey({
+    key: Buffer.from('MCowBQYDK2VwAyEAVgLKZ55ZNxeQJaPazl/LMjiWDdGqFjRuUdkBqzEbwV0=', 'base64'),
+    format: 'der',
+    type: 'spki'
+  })
 }
 
 type Target = Pick<Release, 'pluginId' | 'version'>
 
-export function npmPackage({pluginId}: Pick<Release, 'pluginId'>) {
+export function npmPackage({ pluginId }: Pick<Release, 'pluginId'>) {
   return `@cherrystudio/official-${pluginId.slice('cherry.'.length)}`
 }
 
@@ -45,7 +49,8 @@ export function capabilityDigest({ manifest: { extension } }: Archive) {
 }
 
 async function authenticate(signed: z.infer<typeof envelope>, key: KeyObject) {
-  if (key.type !== 'public' || key.asymmetricKeyType !== 'ed25519') throw new Error('Expected a pinned public Ed25519 key')
+  if (key.type !== 'public' || key.asymmetricKeyType !== 'ed25519')
+    throw new Error('Expected a pinned public Ed25519 key')
   const expected = catalogHeader
   if (signed.protected !== Buffer.from(JSON.stringify(expected)).toString('base64url'))
     throw new Error('Unexpected signature header')
@@ -139,7 +144,7 @@ export async function verifyOfficialRelease(
     previous?: Uint8Array
     request: ReleaseRequest
     bytes: Uint8Array
-    },
+  },
   use: ReleaseUse = 'admission'
 ) {
   const { key, request, bytes } = input
