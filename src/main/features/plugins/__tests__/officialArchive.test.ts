@@ -56,15 +56,15 @@ describe('official package payload', () => {
     )
   })
 
-  it('reserves room for the detached signature on a 255-byte filesystem', () => {
+  it('bounds the archive filename on a 255-byte filesystem', () => {
     function pack(length: number) {
       const version = '1.2.3-'.padEnd(length - 'cherry.example-.cherry'.length, 'a')
       return packOfficialArchive(
         new Map(files).set('plugin.json', Buffer.from(manifest.toString().replace('1.2.3', version)))
       )
     }
-    expect(pack(251).fileName + '.jws').toHaveLength(255)
-    expect(() => pack(252)).toThrow('filename too long')
+    expect(pack(255).fileName).toHaveLength(255)
+    expect(() => pack(256)).toThrow('filename too long')
   })
 
   it('binds a trusted digest even when a replacement ZIP is internally consistent', () => {

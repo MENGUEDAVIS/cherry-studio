@@ -1,23 +1,24 @@
+import { execFileSync } from 'node:child_process'
 import { createPrivateKey, createPublicKey } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
-import { basename } from 'node:path'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 
 import { FlattenedSign } from 'jose'
 import semver from 'semver'
 
 import { inspectOfficialArchive, maxArchiveBytes } from '../../src/main/features/plugins/package/official/archive'
 import type { Catalog, Release } from '../../src/main/features/plugins/package/official/contracts'
+import { npmIntegrity, npmMetadata, unpackNpm } from '../../src/main/features/plugins/package/official/npm'
 import {
   assetUrl,
   capabilityDigest,
-  headers,
+  catalogHeader,
   maxCatalogBytes,
-  maxSignatureBytes,
-  nativePayload,
+  maxTarballBytes,
   readCatalogCheckpoint,
-  releaseTag,
-  verifyCatalog,
-  verifyNativeSignature
+  npmPackage,
+  verifyCatalog
 } from '../../src/main/features/plugins/package/official/trust'
 import { readRegularFile } from './package'
 
@@ -27,42 +28,49 @@ function required(name: string) {
   return value
 }
 
-function publicKeys() {
-  return {
-    native: createPublicKey(required('PLUGIN_NATIVE_PUBLIC_KEY')),
-    catalog: createPublicKey(required('PLUGIN_CATALOG_PUBLIC_KEY'))
+function publicKey() {
+  return createPublicKey(required('PLUGIN_CATALOG_PUBLIC_KEY'))
+}
+
+async function sign(payload: Buffer) {
+  const key = createPrivateKey(required('PLUGIN_SIGNING_KEY'))
+  if (key.asymmetricKeyType !== 'ed25519' || !createPublicKey(key).equals(publicKey()))
+    throw new Error('Wrong catalog signing key')
+  return new FlattenedSign(payload).setProtectedHeader(catalogHeader).sign(key)
+}
+
+function pack(bytes: Buffer, metadata: ReturnType<typeof npmMetadata>) {
+  const cwd = mkdtempSync(join(tmpdir(), 'cherry-npm-'))
+  try {
+    writeFileSync(join(cwd, 'package.json'), JSON.stringify(metadata))
+    writeFileSync(join(cwd, 'package.cherry'), bytes)
+    const output = execFileSync('npm', ['pack', '--ignore-scripts', '--json'], { cwd, encoding: 'utf8' })
+    const [packed] = JSON.parse(output)
+    const data = readRegularFile(join(cwd, basename(packed.filename)), maxTarballBytes)
+    if (npmIntegrity(data) !== packed.integrity) throw new Error('Unexpected npm pack integrity')
+    return data
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
   }
 }
 
-// Each protected job supplies just its own signing key. Never accept key material on the command line.
-async function sign(role: keyof typeof headers, payload: Buffer) {
-  const key = createPrivateKey(required('PLUGIN_SIGNING_KEY'))
-  if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected Ed25519 signing key')
-  return new FlattenedSign(payload).setProtectedHeader(headers[role]).sign(key)
-}
-
-async function packageRelease(path: string, sourceSha: string, create: boolean): Promise<Release> {
+function packageRelease(path: string, sourceSha: string, create: boolean): Release {
   if (!/^[0-9a-f]{40}$/.test(sourceSha)) throw new Error('Expected full source commit SHA')
   const bytes = readRegularFile(path, maxArchiveBytes)
   const archive = inspectOfficialArchive(bytes)
   const { manifest, sha256, fileName } = archive
   if (basename(path) !== fileName) throw new Error('Unexpected release filename')
-  const signaturePath = path + '.jws'
-  let signature: Buffer
-  if (create) {
-    const result = await sign('native', nativePayload(archive, sourceSha))
-    signature = Buffer.from(JSON.stringify({ protected: result.protected, signature: result.signature }))
-  } else {
-    signature = readRegularFile(signaturePath, maxSignatureBytes)
-  }
-  await verifyNativeSignature(archive, sourceSha, signature, publicKeys())
-  if (create) writeFileSync(signaturePath, signature, { flag: 'wx' })
+  const tarball = join(dirname(path), 'package.tgz')
+  const target = { pluginId: manifest.pluginId, version: manifest.version, sourceSha }
+  const data = create ? pack(bytes, npmMetadata(target)) : readRegularFile(tarball, maxTarballBytes)
+  const transport = { integrity: npmIntegrity(data), tarballLength: data.length }
+  if (!unpackNpm(data, { ...target, ...transport }).equals(bytes)) throw new Error('npm payload mismatch')
+  if (create) writeFileSync(tarball, data, { flag: 'wx' })
   return {
-    pluginId: manifest.pluginId,
-    version: manifest.version,
+    ...target,
+    ...transport,
     channel: semver.prerelease(manifest.version) ? 'preview' : 'stable',
     platform: 'universal',
-    sourceSha,
     engines: manifest.extension.engines,
     capabilityDigest: capabilityDigest(archive),
     assetUrl: assetUrl(manifest),
@@ -72,11 +80,11 @@ async function packageRelease(path: string, sourceSha: string, create: boolean):
 }
 
 async function updateCatalog(action: string, previous: string, out: string, args: string[]) {
-  const keys = publicKeys()
+  const key = publicKey()
   const checkpoint = previous === '-' ? undefined : readRegularFile(previous, maxCatalogBytes)
   if (!checkpoint && action !== 'append') throw new Error('Expected existing catalog')
   const current: Catalog = checkpoint
-    ? await readCatalogCheckpoint(checkpoint, keys)
+    ? await readCatalogCheckpoint(checkpoint, key)
     : {
         sequence: 0,
         expiresAt: 0,
@@ -86,7 +94,7 @@ async function updateCatalog(action: string, previous: string, out: string, args
       }
   const [first, second] = args
   if (action === 'append' && args.length === 2) {
-    const release = await packageRelease(first, second, false)
+    const release = packageRelease(first, second, false)
     current.releases.push(release)
     current.minimumSafeVersions[release.pluginId] ??= release.version
   } else if (action === 'revoke' && args.length === 2) {
@@ -103,7 +111,7 @@ async function updateCatalog(action: string, previous: string, out: string, args
   }
   current.sequence++
   current.expiresAt = Math.floor(Date.now() / 1000) + 30 * 86400
-  const envelope = await sign('catalog', Buffer.from(JSON.stringify(current)))
+  const envelope = await sign(Buffer.from(JSON.stringify(current)))
   if (action === 'append' || action === 'floor') {
     // Leave room to revoke every remaining digest, even across sequence digit boundaries.
     const revoked = new Set(current.revocations.map((r) => r.pluginId + ':' + r.sha256))
@@ -117,22 +125,22 @@ async function updateCatalog(action: string, previous: string, out: string, args
       throw new Error('Insufficient catalog space for emergency revocations')
   }
   const signed = Buffer.from(JSON.stringify(envelope))
-  await verifyCatalog(signed, keys, checkpoint)
+  await verifyCatalog(signed, key, checkpoint)
   writeFileSync(out, signed, { flag: 'wx' })
   return { sequence: current.sequence, expiresAt: current.expiresAt }
 }
 
 async function run([command, ...args]: string[]) {
   const [first, second, ...rest] = args
-  if ((command === 'sign' || command === 'check') && args.length === 2) {
-    const release = await packageRelease(first, second, command === 'sign')
-    return { tag: releaseTag(release), ...release }
+  if ((command === 'pack' || command === 'check') && args.length === 2) {
+    const release = packageRelease(first, second, command === 'pack')
+    return { name: npmPackage(release), ...release }
   }
   if (first && second && ['append', 'revoke', 'floor', 'renew'].includes(command)) {
     return updateCatalog(command, first, second, rest)
   }
   throw new Error(
-    'Expected sign|check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
+    'Expected pack|check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
   )
 }
 
