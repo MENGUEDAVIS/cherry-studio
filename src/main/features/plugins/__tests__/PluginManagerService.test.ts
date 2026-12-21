@@ -246,17 +246,26 @@ describe('PluginManagerService (SQLite integration)', () => {
     await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
     const provider = () => registry.getProvider(defineProvider('fixture.paths'), 'repo', id)
     expect(provider()).toBeUndefined()
+    const data = application.getPath('feature.plugins.data', id)
+    const workspace = path.join(data, 'workspaces', 'active')
+    registry.registerProtectedDataPathsProvider((pluginId) => (pluginId === id ? [workspace] : []))
+    writeFile(workspace, 'work.txt', 'keep')
     for (const generation of [1, 2]) {
       expect(await manager.setEnabled(id, true)).toMatchObject({ runtimeState: 'active', generation })
       expect(registry.getRuntime(id)).toEqual({ runtimeState: 'active', generation })
       expect(provider()).toEqual({ id: 'repo', root: application.getPath('feature.plugins.user_assets.repos') })
       if (generation === 2) {
+        writeFile(data, 'workspaces/disposable.txt', 'discard')
         await manager.clearData(id)
+        expect(fs.readFileSync(path.join(workspace, 'work.txt'), 'utf8')).toBe('keep')
+        expect(fs.existsSync(path.join(data, 'workspaces/disposable.txt'))).toBe(false)
         expect(registry.getRuntime(id)).toEqual({ runtimeState: 'active', generation: 3 })
       }
       await manager.setEnabled(id, false)
       expect(provider()).toBeUndefined()
     }
+    await manager.clearData(id)
+    expect(fs.readFileSync(path.join(workspace, 'work.txt'), 'utf8')).toBe('keep')
   })
 
   it('rejects a signed entry impersonating a different plugin before registration', async () => {

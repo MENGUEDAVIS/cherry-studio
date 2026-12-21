@@ -133,6 +133,100 @@ describe('PluginRegistryService', () => {
     expect(await collect()).toEqual([])
   })
 
+  it('keeps compensation handles usable while withdrawing official providers and blocking new calls', async () => {
+    const id = 'cherry.rollback'
+    let ctx!: ServerPluginContext
+    const prepared = await service.preparePlugin(
+      defineServerPlugin({
+        id,
+        setup(context) {
+          ctx = context
+          context.registerProvider(fixtureDemoProviderToken, { id: 'sample', label: 'Rollback' })
+        }
+      }),
+      1,
+      new AbortController().signal
+    )
+    prepared.publish()
+    const operation = service.runPluginOperation(id, async ({ signal }) => {
+      await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+      return ctx.system.shellEnv()
+    })
+    const drain = prepared.dispose()
+    expect(service.getProviders(fixtureDemoProviderToken)).toHaveLength(0)
+    await expect(service.runPluginOperation(id, async () => {})).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+    await expect(operation).resolves.toBeTypeOf('object')
+    await drain
+    await expect(ctx.system.shellEnv()).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+  })
+
+  it('retains only failed official cleanups for retry and reserves the ID until they succeed', async () => {
+    const id = 'cherry.cleanup'
+    const done = vi.fn()
+    const busy = vi.fn(async () => {}).mockRejectedValueOnce(new Error('busy'))
+    const mod = defineServerPlugin({
+      id,
+      setup(ctx) {
+        ctx.onDispose(done)
+        return busy
+      }
+    })
+    const signal = new AbortController().signal
+    const prepared = await service.preparePlugin(mod, 1, signal)
+    prepared.publish()
+    await expect(prepared.dispose()).rejects.toThrow()
+    expect(done).toHaveBeenCalledOnce()
+    await expect(service.preparePlugin(mod, 2, signal)).rejects.toMatchObject({ code: 'CONFLICT' })
+    await prepared.dispose()
+    expect(done).toHaveBeenCalledOnce()
+    expect(busy).toHaveBeenCalledTimes(2)
+    const next = await service.preparePlugin(defineServerPlugin({ id }), 2, signal)
+    await next.dispose()
+  })
+
+  it('cancels pending setup through its disposal callback before awaiting setup completion', async () => {
+    const controller = new AbortController()
+    const gate = Promise.withResolvers<void>()
+    const cleanup = vi.fn(() => gate.resolve())
+    const pending = service
+      .preparePlugin(
+        defineServerPlugin({
+          id: 'cherry.cancel',
+          async setup(ctx) {
+            ctx.onDispose(cleanup)
+            await gate.promise
+          }
+        }),
+        1,
+        controller.signal
+      )
+      .catch((error) => error)
+    controller.abort()
+    await new Promise((resolve) => setImmediate(resolve))
+    const cancelled = cleanup.mock.calls.length
+    gate.resolve()
+    expect(await pending).toBe(controller.signal.reason)
+    expect(cancelled).toBe(1)
+    expect(cleanup).toHaveBeenCalledOnce()
+  })
+
+  it('does not evict expired persisted cache during private preparation', async () => {
+    const id = 'cherry.cache'
+    persistStore[id] = { test: { value: 'old', expiresAt: 1 } }
+    const prepared = await service.preparePlugin(
+      defineServerPlugin({
+        id,
+        setup(ctx) {
+          expect(ctx.persistCache.get('test')).toBeUndefined()
+        }
+      }),
+      1,
+      new AbortController().signal
+    )
+    await prepared.dispose()
+    expect(persistStore[id].test).toEqual({ value: 'old', expiresAt: 1 })
+  })
+
   it('releases the registration after setup failure or cancellation during preparation', async () => {
     const id = 'cherry.retry'
     const cleanup = vi.fn()

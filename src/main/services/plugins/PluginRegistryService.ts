@@ -71,6 +71,7 @@ interface ActivationSession {
 
 interface PluginRecord {
   staged: boolean
+  failedCleanups?: ActivationSession['asyncCleanups']
   readonly module: ServerPluginModule
   readonly version: string
   runtimeState: PluginRuntimeState
@@ -155,6 +156,7 @@ export class PluginRegistryService extends BaseService {
     const record = this.reserve(mod)
     const id = mod.id
     record.staged = true
+    record.failedCleanups = []
     record.generation = generation - 1
     const dispose = async () => {
       if (this.plugins.get(id) !== record) return
@@ -162,6 +164,11 @@ export class PluginRegistryService extends BaseService {
       await this.deactivatePlugin(id)
       if (this.plugins.get(id) === record) this.plugins.delete(id)
     }
+    // Setup may be waiting for its own onDispose callback to cancel an operation.
+    const cancel = () => {
+      void this.deactivatePlugin(id).catch((error) => logger.error('Plugin cancellation failed', toLogError(error)))
+    }
+    signal.addEventListener('abort', cancel, { once: true })
     try {
       const state = await this.activatePlugin(id)
       signal.throwIfAborted()
@@ -183,6 +190,8 @@ export class PluginRegistryService extends BaseService {
     } catch (error) {
       await dispose()
       throw error
+    } finally {
+      signal.removeEventListener('abort', cancel)
     }
   }
 
@@ -230,6 +239,10 @@ export class PluginRegistryService extends BaseService {
       protectedPaths.push(...provider(pluginId))
     }
     return protectedPaths
+  }
+
+  purgePluginDataDirectory(pluginId: string): void {
+    this.purgePluginDirectory('feature.plugins.data', pluginId, this.getProtectedDataPaths(pluginId))
   }
 
   /** Manager serializes the purge and any subsequent restart under its per-plugin lock. */
@@ -466,16 +479,32 @@ export class PluginRegistryService extends BaseService {
       logger.error(`Error disposing sync resources for plugin "${pluginId}"`, toLogError(err))
     }
 
-    const cleanups = session.asyncCleanups.splice(0).reverse()
+    await this.drainCleanups(pluginId, session.asyncCleanups.splice(0).reverse())
+  }
+
+  private async drainCleanups(pluginId: string, cleanups: ActivationSession['asyncCleanups']) {
+    const failed = this.plugins.get(pluginId)?.failedCleanups
+    const errors: unknown[] = []
     for (const cleanup of cleanups) {
-      await this.runAsyncCleanup(pluginId, cleanup)
+      if (!failed) {
+        await this.runAsyncCleanup(pluginId, cleanup)
+        continue
+      }
+      try {
+        await cleanup()
+      } catch (error) {
+        failed.push(cleanup)
+        errors.push(error)
+      }
     }
+    if (errors.length) throw new AggregateError(errors, 'Plugin cleanup failed')
   }
 
   async activatePlugin(pluginId: string) {
     const record = this.plugins.get(pluginId)
     if (!record) throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     while (record.drainingPromise) await record.drainingPromise
+    if (record.failedCleanups?.length) throw new Error('Plugin cleanup is still pending')
     if (record.runtimeState === 'active' || record.runtimeState === 'activating') return this.getRuntime(pluginId)
 
     record.generation += 1
@@ -548,6 +577,7 @@ export class PluginRegistryService extends BaseService {
       if (priorDrain) {
         await priorDrain.catch(() => {})
       }
+      if (record.failedCleanups?.length) await this.drainCleanups(pluginId, record.failedCleanups.splice(0))
       if (ownsSession && session) {
         if (session.inFlightOperations.size) await Promise.all(session.inFlightOperations)
         record.generation += 1
@@ -585,7 +615,8 @@ export class PluginRegistryService extends BaseService {
     const pluginLogger = loggerService.withContext(`plugin:${pluginId}`)
     const isStale = () => session.disposed || record.activeSession !== session || record.generation !== generation
 
-    const unavailable = () => record.staged || isStale()
+    // Hide published providers immediately, but keep compensation handles valid until tracked work drains.
+    const unavailable = () => isStale() || (record.staged && !session.inFlightOperations.size)
     return {
       pluginId,
       api: createServerPluginApi({
@@ -858,6 +889,7 @@ export class PluginRegistryService extends BaseService {
         const entry = bucket[key]
         if (!entry) return undefined
         if (entry.expiresAt !== undefined && entry.expiresAt <= Date.now()) {
+          if (isStale()) return undefined
           delete bucket[key]
           writeBucket(bucket)
           return undefined
