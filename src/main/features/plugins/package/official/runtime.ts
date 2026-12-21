@@ -19,8 +19,7 @@ import type { OfficialUiRef } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 import { instantiatePluginModule, type LinkedPluginModule } from '@shared/utils/officialPluginModule'
 
-import { namespace } from './contracts'
-import { linkPluginEntry } from './link'
+import { linkOfficialEntries } from './link'
 import type { PrepareOfficialPlugin } from './OfficialActivation'
 
 const modules = new Map(
@@ -92,22 +91,11 @@ export class OfficialWindows {
 
   readonly prepare: PrepareOfficialPlugin = async (pkg, signal, generation) => {
     signal.throwIfAborted()
-    const { pluginId, version, extension } = pkg.archive.manifest
+    const { pluginId, version } = pkg.archive.manifest
     const bind = officialServerBinding(pluginId, getBuiltinServerPlugins())
     const digest = createHash('sha256').update(pkg.bytes).digest('hex')
     if (digest !== pkg.release.sha256) throw new Error('Package changed')
-    const files = unzipSync(pkg.bytes)
-    const link = (side: 'server' | 'ui') => {
-      const path = extension.native[side]
-      if (!path) return
-      const source = new TextDecoder().decode(files[path.slice(2)])
-      return linkPluginEntry(source, allowedImports(side))
-    }
-    const entry = link('ui')
-    const backend = link('server')
-    const css = new TextDecoder().decode(files[namespace + '/ui/styles.css'])
-    if (css && !css.startsWith(`@scope ([data-cherry-plugin="${pluginId}"]) {\n`))
-      throw new Error('Expected scoped plugin CSS')
+    const { server: backend, ui: entry, css } = linkOfficialEntries(pkg.archive.manifest, unzipSync(pkg.bytes))
     let registration
     if (backend) {
       const mod = instantiatePluginModule(backend, modules) as server.ServerPluginModule
